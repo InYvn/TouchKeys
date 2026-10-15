@@ -1,0 +1,45 @@
+# TouchKeys — 给触屏显示器用的 macOS 屏幕键盘
+
+把 iPad / 安卓平板当 Mac 副屏时，系统自带的屏幕键盘**打不开也用不顺**。TouchKeys 是一个独立的屏幕键盘：点一下就在触屏上弹出，点键位直接输入到 Mac 当前的焦点里。
+
+## 为什么自己画
+
+macOS 自带的「辅助功能键盘」**没有任何公开 API** 可以程序化唤起：
+
+- 独立的 `KeyboardViewer.app` 从 macOS 13 起已从系统移除；
+- 「辅助功能键盘」由 `AccessibilityUIServer` 提供，只能用户在系统设置里手动开；
+- 实测四条路全堵死：写偏好域（被保护）、`launchctl kill`（Not privileged）、`killall`（杀不掉）、AX 隐藏（面板是 NSPanel 不跟随）。
+
+所以唯一可靠的做法是**自己画一个面板**，点下去时**合成真实的按键事件**（CGEvent）。
+好处是**中文输入法、剪贴板快捷键、App 自身键位都照常工作** —— 系统收到的是货真价实的键盘事件。
+
+## 设计要点
+
+- **非激活面板**（`nonactivating NSPanel` + `becomesKeyOnlyIfNeeded`）—— 点键盘**不会抢走当前 App 的焦点**，这是能用的前提。
+- **真实按键事件** —— 不注入文本，走 `CGEvent` 合成，输入法/快捷键全部正常。
+- **焦点感知**（可选）—— 笔尖点中输入框自动呼出、焦点离开自动收回（`focuswatch.py`，只用公开 AX API，复用「辅助功能」权限）。
+- **纯 UI + 策略分离** —— `touchkeys.py` 只管画和发事件；"什么时候弹"由调用方决定，方便以后被别的程序当模块接入。
+
+## 现状
+
+| 部分 | 状态 |
+| --- | --- |
+| 键盘本体（5 行键位，972×312） | ✓ 代码已迁入（`src/touchkeys.py`，370 行）|
+| 焦点监视（自动呼出/收回） | ✓ 代码已迁入（`src/focuswatch.py`，160 行）|
+| 配套测试 | ✓ `tests/test_keyboard.py` |
+| 独立入口（菜单栏 App） | ⏳ 待写 |
+| 打包脚本 + 图标 | ⏳ 待写 |
+| 平板侧模块接入 | ⏳ 规划中 |
+
+代码来源：从 [mipad-dp-touch](https://github.com/InYvn/mipad-dp-touch) 的 `attic/keyboard-mainwindow/` 迁出
+（那套实现已在真机上验证过：笔点输入框自动呼出、中文输入法正常）。
+
+`reference-usage-example.py` 是原项目里调用这套键盘的示例，留作接入参考。
+
+## 键位与尺寸
+
+```python
+KEY_W, KEY_H, KEY_GAP, PAD = 58.0, 52.0, 5.0, 16.0
+PANEL_W = 972.0     # 14 个单位宽
+PANEL_H = 312.0     # 5 行
+```
