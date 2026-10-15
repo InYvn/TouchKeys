@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<title>TouchKeys 设计稿 · macOS 原生风</title>
+<style>
+  :root{
+    /* macOS 原生语义色（浅色模式） */
+    --bg: #ececec;
+    --panel: rgba(246,246,246,.86);
+    --key: #ffffff;
+    --key-border: rgba(0,0,0,.10);
+    --key-shadow: 0 1px 0 rgba(0,0,0,.06), 0 0 0 .5px rgba(0,0,0,.05);
+    --mod: #e2e2e4;                /* 修饰键底色（比普通键深一档） */
+    --mod-active: #d0d0d3;
+    --accent: #0a84ff;             /* macOS 蓝 */
+    --label: #1d1d1f;
+    --dim: #6e6e73;
+    --radius: 7px;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;
+    -webkit-font-smoothing:antialiased;
+    background:var(--bg); color:var(--label);
+    min-height:100vh; display:flex; flex-direction:column;
+    align-items:center; justify-content:flex-end; gap:18px; padding:40px 0 0;
+  }
+
+  /* ── 模拟「屏幕底部」的舞台 ───────────────────────────── */
+  .stage{
+    width:1180px; background:
+      linear-gradient(180deg,#dfe4ea 0%, #cfd6de 60%, #c3ccd6 100%);
+    border-radius:14px 14px 0 0; box-shadow:0 18px 50px rgba(0,0,0,.18);
+    padding:18px 18px 0; display:flex; flex-direction:column; gap:10px;
+  }
+  .stage .hint{
+    font-size:12px; color:#5c6672; display:flex; justify-content:space-between;
+    padding:0 4px 2px;
+  }
+
+  /* ── 候选词条（系统输入法画在键盘上方） ──────────────── */
+  .candidates{
+    background:var(--panel); backdrop-filter:blur(24px) saturate(1.6);
+    border:1px solid var(--key-border); border-radius:10px;
+    padding:8px 12px; display:flex; align-items:center; gap:16px;
+    font-size:19px; color:var(--label);
+  }
+  .candidates .seg{border-left:1px solid rgba(0,0,0,.10); padding-left:16px}
+  .candidates .seg:first-child{border-left:0; padding-left:0; color:var(--accent)}
+  .candidates .more{margin-left:auto; font-size:15px; color:var(--dim)}
+
+  /* ── 键盘面板 ─────────────────────────────────────────── */
+  .kb{
+    background:var(--panel); backdrop-filter:blur(28px) saturate(1.7);
+    border:1px solid var(--key-border); border-bottom:0;
+    border-radius:12px 12px 0 0; padding:12px 12px 14px;
+    display:flex; flex-direction:column; gap:8px;
+  }
+
+  /* 快捷键行 */
+  .row-shortcuts{display:flex; gap:8px; padding-bottom:8px;
+                 border-bottom:1px solid rgba(0,0,0,.08)}
+  .row-shortcuts .sc{
+    flex:1; height:44px; display:flex; align-items:center; justify-content:center;
+    gap:6px; background:var(--mod); border-radius:var(--radius);
+    box-shadow:var(--key-shadow); font-size:15px; color:var(--label);
+    border:1px solid var(--key-border); cursor:pointer; user-select:none;
+    transition:transform .06s ease, background .12s ease;
+  }
+  .row-shortcuts .sc:hover{background:var(--mod-active)}
+  .row-shortcuts .sc:active{transform:translateY(1px)}
+  .row-shortcuts .sc .glyph{font-size:17px; font-weight:600}
+
+  /* 主键区 */
+  .rows{display:flex; flex-direction:column; gap:8px}
+  .row{display:flex; gap:8px}
+  .k{
+    height:62px; flex:1; display:flex; align-items:center; justify-content:center;
+    background:var(--key); border:1px solid var(--key-border);
+    border-radius:var(--radius); box-shadow:var(--key-shadow);
+    font-size:20px; color:var(--label); cursor:pointer; user-select:none;
+    transition:transform .06s ease, background .12s ease;
+  }
+  .k:hover{background:#f4f4f6}
+  .k:active{transform:translateY(1px); background:#e8e8ea}
+  .k.mod{background:var(--mod); font-size:15px; color:var(--dim)}
+  .k.mod:hover{background:var(--mod-active)}
+  .k.wide{flex:1.55}
+  .k.space{flex:6.2}
+  .k.tog{background:var(--accent); color:#fff; border-color:transparent}
+  .k.tog:hover{background:#0a7ae8}
+  .k .sub{font-size:11px; color:var(--dim); margin-top:1px}
+
+  /* 右下角的键盘收起把手 */
+  .grab{width:56px;height:5px;border-radius:3px;background:rgba(0,0,0,.22);
+        margin:2px auto 0}
+
+  /* 说明卡（不属于键盘本体，只是设计稿的注解） */
+  .notes{
+    width:1180px; background:#fff; border:1px solid rgba(0,0,0,.08);
+    border-radius:12px; padding:16px 20px; font-size:13.5px; color:#3a3a3c;
+    line-height:1.7; margin-bottom:28px;
+  }
+  .notes h3{font-size:14px; margin-bottom:8px; color:#1d1d1f}
+  .notes code{background:#f2f2f4; padding:1px 5px; border-radius:4px; font-size:12.5px}
+  .notes .kv{display:grid; grid-template-columns:120px 1fr; gap:4px 12px}
+  .notes .kv b{color:#6e6e73; font-weight:500}
+</style>
+</head>
+<body>
+
+<div class="stage">
+  <div class="hint"><span>设计稿：在平板屏上弹出的样子（示意）</span><span>1180 × 约 420 pt</span></div>
+
+  <!-- 候选词（系统输入法） -->
+  <div class="candidates">
+    <span class="seg">1. 你好</span><span class="seg">2. 尼</span><span class="seg">3. 泥</span>
+    <span class="seg">4. 拟</span><span class="seg">5. 你</span><span class="seg">6. 妮</span>
+    <span class="more">ni ▾</span>
+  </div>
+
+  <div class="kb">
+    <!-- 快捷键行：当控制面板用 -->
+    <div class="row-shortcuts">
+      <div class="sc"><span class="glyph">⌘</span>C</div>
+      <div class="sc"><span class="glyph">⌘</span>V</div>
+      <div class="sc"><span class="glyph">⌘</span>X</div>
+      <div class="sc"><span class="glyph">⌘</span>Z</div>
+      <div class="sc"><span class="glyph">⌘</span>A</div>
+      <div class="sc"><span class="glyph">⌘</span>S</div>
+      <div class="sc"><span class="glyph">⌘</span>W</div>
+      <div class="sc"><span class="glyph">⌘</span>Tab</div>
+      <div class="sc"><span class="glyph">⌘</span>Space</div>
+      <div class="sc">esc</div>
+    </div>
+
+    <div class="rows">
+      <div class="row">
+        <div class="k">`</div><div class="k">1</div><div class="k">2</div><div class="k">3</div>
+        <div class="k">4</div><div class="k">5</div><div class="k">6</div><div class="k">7</div>
+        <div class="k">8</div><div class="k">9</div><div class="k">0</div><div class="k">-</div>
+        <div class="k">=</div><div class="k wide mod">delete</div>
+      </div>
+      <div class="row">
+        <div class="k wide mod">tab</div>
+        <div class="k">q</div><div class="k">w</div><div class="k">e</div><div class="k">r</div>
+        <div class="k">t</div><div class="k">y</div><div class="k">u</div><div class="k">i</div>
+        <div class="k">o</div><div class="k">p</div><div class="k">[</div><div class="k">]</div>
+        <div class="k">\</div>
+      </div>
+      <div class="row">
+        <div class="k wide mod">caps</div>
+        <div class="k">a</div><div class="k">s</div><div class="k">d</div><div class="k">f</div>
+        <div class="k">g</div><div class="k">h</div><div class="k">j</div><div class="k">k</div>
+        <div class="k">l</div><div class="k">;</div><div class="k">'</div>
+        <div class="k wide mod">return</div>
+      </div>
+      <div class="row">
+        <div class="k wide mod">shift</div>
+        <div class="k">z</div><div class="k">x</div><div class="k">c</div><div class="k">v</div>
+        <div class="k">b</div><div class="k">n</div><div class="k">m</div>
+        <div class="k">,</div><div class="k">.</div><div class="k">/</div>
+        <div class="k wide mod">shift</div>
+      </div>
+      <div class="row">
+        <div class="k mod">fn</div><div class="k mod">⌃</div><div class="k mod">⌥</div>
+        <div class="k mod">⌘</div>
+        <div class="k space">空格</div>
+        <div class="k mod">⌘</div><div class="k mod">⌥</div>
+        <div class="k mod tog">中/英</div>
+        <div class="k mod">◀</div><div class="k mod">▼</div><div class="k mod">▶</div>
+      </div>
+    </div>
+    <div class="grab"></div>
+  </div>
+</div>
+
+<div class="notes">
+  <h3>设计说明</h3>
+  <div class="kv">
+    <b>风格</b><span>macOS 原生：半透明毛玻璃底（<code>NSVisualEffectView</code>）、白色键帽、1px 细边、极淡投影 —— 和系统「辅助功能键盘」同一套语言</span>
+    <b>键位大小</b><span>单键 <code>62pt</code> 高（系统键盘约 40pt）—— 平板上手指点的，好按优先</span>
+    <b>快捷键行</b><span>顶部独立一行 <code>⌘C/⌘V/⌘X/⌘Z/⌘A/⌘S/⌘W/⌘Tab/⌘Space/esc</code>，当控制面板用；这行按你的常用命令可以自定义</span>
+    <b>修饰键</b><span>底色比普通键深一档（和系统一致），按下时高亮 —— 一次性修饰，按下即生效、发完键自动弹起</span>
+    <b>中文输入</b><span>键盘只发字母，**候选词由系统输入法画在键盘上方**（上图那一条是示意），中文输入天然可用</span>
+    <b>不抢焦点</b><span>非激活面板 —— 点键盘时当前 App 的焦点不丢，输入法不跳</span>
+    <b>深色模式</b><span>跟着系统走：毛玻璃底、键帽换成深灰、文字自动反转（语义色，不写死）</span>
+  </div>
+</div>
+
+</body>
+</html>
