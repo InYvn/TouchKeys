@@ -13,7 +13,7 @@ import sys
 from AppKit import (
     NSApplication, NSApplicationActivationPolicyAccessory, NSStatusBar,
     NSVariableStatusItemLength, NSMenu, NSMenuItem, NSTimer, NSObject,
-    NSWorkspace, NSURL,
+    NSWorkspace, NSURL, NSAlert,
 )
 from ApplicationServices import (
     AXIsProcessTrustedWithOptions, kAXTrustedCheckOptionPrompt,
@@ -65,20 +65,57 @@ class AppDelegate(NSObject):
         menu.addItem_(ax_item)
 
         menu.addItem_(NSMenuItem.separatorItem())
+        self.item_ax = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
+            "辅助功能：检查中…", "checkPermission:", "")
+        self.item_ax.setTarget_(self)
+        menu.addItem_(self.item_ax)
+
+        menu.addItem_(NSMenuItem.separatorItem())
         quit_item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
             "退出", "terminate:", "q")
         quit_item.setTarget_(NSApplication.sharedApplication())
         menu.addItem_(quit_item)
         self.status.setMenu_(menu)
+        menu.setDelegate_(self)
 
-        # 没权限时合成按键会被系统丢弃 —— 首次启动直接弹一次系统授权框。
+        # 没权限时合成按键会被系统丢弃 —— 先弹系统授权框，2 秒后仍未授权再给说明。
         self.ax_ok = ax_trusted(prompt=True)
+        NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
+            2.0, self, "permissionHint:", None, False)
 
         self.timer = NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
             TICK, self, "tick:", None, True)
 
         if "--show" in sys.argv:
             self.kb.show()
+
+    def menuNeedsUpdate_(self, menu):
+        self.refresh_ax_()
+
+    @objc.python_method
+    def refresh_ax_(self):
+        ok = ax_trusted(False)
+        self.item_ax.setTitle_("辅助功能：已授权" if ok else "辅助功能：未授权（点此开启）")
+
+    def checkPermission_(self, sender):
+        self.refresh_ax_()
+        if not ax_trusted(False):
+            self.openAccessibility_(None)
+
+    def permissionHint_(self, timer):
+        self.refresh_ax_()
+        if ax_trusted(False):
+            return
+        a = NSAlert.alloc().init()
+        a.setMessageText_("TouchKeys 需要「辅助功能」权限")
+        a.setInformativeText_(
+            "键盘是靠合成系统按键事件输入的。没有该权限时，点键位不会有任何反应。\n\n"
+            "系统设置 → 隐私与安全性 → 辅助功能 → 勾选 TouchKeys，然后重新打开本 App。")
+        a.addButtonWithTitle_("打开系统设置")
+        a.addButtonWithTitle_("稍后")
+        NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
+        if a.runModal() == 1000:
+            self.openAccessibility_(None)
 
     def openAccessibility_(self, sender):
         NSWorkspace.sharedWorkspace().openURL_(

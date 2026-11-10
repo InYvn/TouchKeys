@@ -22,6 +22,8 @@ macOS 自带的屏幕键盘没有公开 API 可以程序化唤起：
 """
 
 import objc
+import json
+import os
 from AppKit import (
     NSObject, NSColor, NSFont, NSMakeRect, NSPanel, NSScreen, NSEvent, NSView,
     NSBackingStoreBuffered, NSStatusWindowLevel,
@@ -56,6 +58,7 @@ CAPS = "<CAPS>"
 SPACE = " "
 IME = "<IME>"
 HIDE = "<HIDE>"
+COLLAPSE = "<COLLAPSE>"
 
 # ---------------------------------------------------------------- 布局
 # 单元: (显示文本, Shift 文本, 键名, 权重, 类型)  类型: key / mod / accent
@@ -139,6 +142,10 @@ PANEL_H = (PAD + SC_H + KEY_GAP + 5 * KEY_H + 4 * KEY_GAP
            + GRAB_GAP + GRAB_H + PAD)          # 429
 BOTTOM_MARGIN = 0.0
 INNER_W = PANEL_W - 2 * PAD
+BTN_W = 34.0
+BTN_GAP = 8.0
+SC_ROW_W = INNER_W - BTN_W - BTN_GAP
+POS_PATH = os.path.expanduser("~/Library/Application Support/TouchKeys/position.json")
 
 
 def keycode_for(key):
@@ -160,11 +167,14 @@ def row_widths(row):
 
 
 def geometry():
-    """[(rect, label, key, kind, font_size)]，坐标原点在左下。"""
+    """[(rect, label, key, kind, font_size)]，坐标原点在左下。
+
+    快捷键行右侧留 34pt 给收起按钮（右上角）。
+    """
     items = []
     y = PANEL_H - PAD - SC_H
     n = len(SHORTCUTS)
-    unit = (INNER_W - KEY_GAP * (n - 1)) / n
+    unit = (SC_ROW_W - KEY_GAP * (n - 1)) / n
     x = PAD
     for label, kc in SHORTCUTS:
         items.append((NSMakeRect(x, y, unit, SC_H), label, "<SC:%d>" % kc, "mod", 16.0))
@@ -268,6 +278,9 @@ class KeyboardView(NSView):
         self.owner = owner
         self.items = geometry()
         self.pressed = None
+        self.dragging = False
+        self._drag_mouse = None
+        self._drag_origin = None
         return self
 
     def acceptsFirstMouse_(self, event):
@@ -336,13 +349,35 @@ class KeyboardView(NSView):
             path.stroke()
             self._draw_label(shown, rr, size, self._text_color(kind, key))
 
+        # 右上角：收起键盘
+        cr = self.collapse_rect()
+        if self.pressed == COLLAPSE:
+            cr = NSMakeRect(cr.origin.x, cr.origin.y - 1.0,
+                            cr.size.width, cr.size.height)
+        cpath = NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(
+            cr, KEY_RADIUS, KEY_RADIUS)
+        NSColor.controlBackgroundColor().blendedColorWithFraction_ofColor_(
+            0.10, NSColor.labelColor()).setFill()
+        cpath.fill()
+        NSColor.separatorColor().setStroke()
+        cpath.setLineWidth_(1.0)
+        cpath.stroke()
+        self._draw_label("⌄", cr, 16.0, NSColor.secondaryLabelColor())
+
         grab = NSMakeRect((PANEL_W - GRAB_W) / 2.0, PAD - 2.0, GRAB_W, GRAB_H)
         NSColor.tertiaryLabelColor().setFill()
         NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(
             grab, GRAB_H / 2.0, GRAB_H / 2.0).fill()
 
     @objc.python_method
+    def collapse_rect(self):
+        return NSMakeRect(PAD + SC_ROW_W + BTN_GAP, PANEL_H - PAD - SC_H,
+                          BTN_W, SC_H)
+
+    @objc.python_method
     def _hit(self, point):
+        if NSPointInRect(point, self.collapse_rect()):
+            return COLLAPSE
         grab_zone = NSMakeRect((PANEL_W - GRAB_W) / 2.0, PAD - 4.0,
                                GRAB_W, GRAB_H + 8.0)
         if NSPointInRect(point, grab_zone):
@@ -357,9 +392,22 @@ class KeyboardView(NSView):
         key = self._hit(p)
         if key is not None:
             self.pressed = key
+            self.dragging = False
             self.setNeedsDisplay_(True)
+            return
+        # 空白处按住可以拖动整个键盘
+        self.dragging = True
+        self.pressed = None
+        self._drag_mouse = NSEvent.mouseLocation()
+        self._drag_origin = self.owner.panel.frame().origin
 
     def mouseDragged_(self, event):
+        if getattr(self, "dragging", False):
+            cur = NSEvent.mouseLocation()
+            self.owner.panel.setFrameOrigin_(
+                (self._drag_origin.x + cur.x - self._drag_mouse.x,
+                 self._drag_origin.y + cur.y - self._drag_mouse.y))
+            return
         p = self.convertPoint_fromView_(event.locationInWindow(), None)
         key = self._hit(p)
         if key != self.pressed:
@@ -367,12 +415,17 @@ class KeyboardView(NSView):
             self.setNeedsDisplay_(True)
 
     def mouseUp_(self, event):
+        if getattr(self, "dragging", False):
+            self.dragging = False
+            if self.owner is not None:
+                self.owner.save_position()
+            return
         p = self.convertPoint_fromView_(event.locationInWindow(), None)
         key = self.pressed
         self.pressed = None
         self.setNeedsDisplay_(True)
         if key is not None and key == self._hit(p) and self.owner is not None:
-            self.owner.fire_(key)
+            self.owner.fire_(HIDE if key == COLLAPSE else key)
 
 
 # ---------------------------------------------------------------- 面板
@@ -433,10 +486,45 @@ class ScreenKeyboard(NSObject):
         s = self._active_screen()
         if s is None:
             return
+        pos = self._load_position()
+        if pos is not None and self._on_some_screen(pos):
+            self.panel.setFrame_display_(
+                ((pos[0], pos[1]), (PANEL_W, PANEL_H)), True)
+            return
         f = s.frame()
         x = f.origin.x + (f.size.width - PANEL_W) / 2.0
         self.panel.setFrame_display_(
             ((x, f.origin.y + BOTTOM_MARGIN), (PANEL_W, PANEL_H)), True)
+
+    # -- 位置记忆 ----------------------------------------------------
+    @objc.python_method
+    def _load_position(self):
+        try:
+            with open(POS_PATH) as f:
+                d = json.load(f)
+            return float(d["x"]), float(d["y"])
+        except Exception:
+            return None
+
+    @objc.python_method
+    def _on_some_screen(self, pos):
+        cx, cy = pos[0] + PANEL_W / 2.0, pos[1] + PANEL_H / 2.0
+        for s in NSScreen.screens():
+            f = s.frame()
+            if (f.origin.x <= cx <= f.origin.x + f.size.width
+                    and f.origin.y <= cy <= f.origin.y + f.size.height):
+                return True
+        return False
+
+    @objc.python_method
+    def save_position(self):
+        try:
+            f = self.panel.frame()
+            os.makedirs(os.path.dirname(POS_PATH), exist_ok=True)
+            with open(POS_PATH, "w") as fh:
+                json.dump({"x": f.origin.x, "y": f.origin.y}, fh)
+        except Exception:
+            pass
 
     @objc.python_method
     def show(self):
