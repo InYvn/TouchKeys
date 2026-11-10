@@ -13,12 +13,26 @@ import sys
 from AppKit import (
     NSApplication, NSApplicationActivationPolicyAccessory, NSStatusBar,
     NSVariableStatusItemLength, NSMenu, NSMenuItem, NSTimer, NSObject,
+    NSWorkspace, NSURL,
+)
+from ApplicationServices import (
+    AXIsProcessTrustedWithOptions, kAXTrustedCheckOptionPrompt,
 )
 
 import focuswatch as FW
 import touchkeys as TK
 
 TICK = 0.3
+AX_PANE = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+
+
+def ax_trusted(prompt=False):
+    """是否已获「辅助功能」权限；prompt=True 时系统会弹授权对话框。"""
+    try:
+        return bool(AXIsProcessTrustedWithOptions(
+            {kAXTrustedCheckOptionPrompt: bool(prompt)}))
+    except Exception:
+        return False
 
 
 class AppDelegate(NSObject):
@@ -45,14 +59,27 @@ class AppDelegate(NSObject):
         menu.addItem_(self.item_auto)
 
         menu.addItem_(NSMenuItem.separatorItem())
+        ax_item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
+            "打开辅助功能设置…", "openAccessibility:", "")
+        ax_item.setTarget_(self)
+        menu.addItem_(ax_item)
+
+        menu.addItem_(NSMenuItem.separatorItem())
         quit_item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
             "退出", "terminate:", "q")
         quit_item.setTarget_(NSApplication.sharedApplication())
         menu.addItem_(quit_item)
         self.status.setMenu_(menu)
 
+        # 没权限时合成按键会被系统丢弃 —— 首次启动直接弹一次系统授权框。
+        self.ax_ok = ax_trusted(prompt=True)
+
         self.timer = NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
             TICK, self, "tick:", None, True)
+
+    def openAccessibility_(self, sender):
+        NSWorkspace.sharedWorkspace().openURL_(
+            NSURL.URLWithString_(AX_PANE))
 
     # -- 菜单 --------------------------------------------------------
     def toggle_(self, sender):
