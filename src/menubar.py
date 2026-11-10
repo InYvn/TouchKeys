@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""TouchKeys 菜单栏入口。
+
+- 状态栏一个 ⌨ 图标，菜单里显示/收起键盘；
+- 可选「跟随输入框自动呼出」：用 focuswatch 轮询 AX 焦点，笔点进输入框就弹，
+  焦点离开就收（需要「辅助功能」权限，没权限时只是不自动，不影响手动）。
+"""
+
+import objc
+from AppKit import (
+    NSApplication, NSApplicationActivationPolicyAccessory, NSStatusBar,
+    NSVariableStatusItemLength, NSMenu, NSMenuItem, NSTimer, NSObject,
+)
+
+import focuswatch as FW
+import touchkeys as TK
+
+TICK = 0.3
+
+
+class AppDelegate(NSObject):
+    def applicationDidFinishLaunching_(self, note):
+        self.kb = TK.ScreenKeyboard.alloc().initWithCallback_(self.onKeyboardHidden_)
+        self.fw = FW.FocusWatcher(interval=TICK)
+        self.auto = False
+
+        bar = NSStatusBar.systemStatusBar()
+        self.status = bar.statusItemWithLength_(NSVariableStatusItemLength)
+        self.status.button().setTitle_("⌨")
+        self.status.button().setToolTip_("TouchKeys — 屏幕键盘")
+
+        menu = NSMenu.alloc().init()
+        self.item_toggle = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
+            "显示键盘", "toggle:", "")
+        self.item_toggle.setTarget_(self)
+        menu.addItem_(self.item_toggle)
+
+        self.item_auto = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
+            "跟随输入框自动呼出", "toggleAuto:", "")
+        self.item_auto.setTarget_(self)
+        self.item_auto.setState_(0)
+        menu.addItem_(self.item_auto)
+
+        menu.addItem_(NSMenuItem.separatorItem())
+        quit_item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
+            "退出", "terminate:", "q")
+        quit_item.setTarget_(NSApplication.sharedApplication())
+        menu.addItem_(quit_item)
+        self.status.setMenu_(menu)
+
+        self.timer = NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
+            TICK, self, "tick:", None, True)
+
+    # -- 菜单 --------------------------------------------------------
+    def toggle_(self, sender):
+        self.kb.toggle()
+        self.fw.hold(0.6)
+        self.refresh_()
+
+    def toggleAuto_(self, sender):
+        self.auto = not self.auto
+        self.item_auto.setState_(1 if self.auto else 0)
+        if not self.auto:
+            self.kb.hide("关闭自动")
+
+    def onKeyboardHidden_(self, hidden):
+        self.refresh_()
+
+    @objc.python_method
+    def refresh_(self):
+        self.item_toggle.setTitle_("收起键盘" if self.kb.visible else "显示键盘")
+
+    # -- 自动呼出 ----------------------------------------------------
+    def tick_(self, timer):
+        if not self.auto:
+            return
+        self.fw.tick()
+        if not self.fw.changed:
+            return
+        if self.fw.is_text:
+            self.kb.show()
+        else:
+            self.kb.hide("焦点离开")
+        self.fw.hold(0.6)
+        self.refresh_()
+
+
+def main():
+    app = NSApplication.sharedApplication()
+    app.setActivationPolicy_(NSApplicationActivationPolicyAccessory)
+    delegate = AppDelegate.alloc().init()
+    app.setDelegate_(delegate)
+    app.run()
+
+
+if __name__ == "__main__":
+    main()

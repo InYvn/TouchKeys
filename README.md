@@ -24,12 +24,21 @@ macOS 自带的「辅助功能键盘」**没有任何公开 API** 可以程序�
 
 | 部分 | 状态 |
 | --- | --- |
-| 键盘本体（5 行键位，972×312） | ✓ 代码已迁入（`src/touchkeys.py`，370 行）|
-| 焦点监视（自动呼出/收回） | ✓ 代码已迁入（`src/focuswatch.py`，160 行）|
-| 配套测试 | ✓ `tests/test_keyboard.py` |
-| 独立入口（菜单栏 App） | ⏳ 待写 |
+| 键盘本体（快捷键行 + 5 行 QWERTY） | ✓ 按设计稿 001 重写（`src/touchkeys.py`，1180×429）|
+| 焦点监视（自动呼出/收回） | ✓ 代码已迁入（`src/focuswatch.py`）|
+| 配套测试 | ✓ `tests/test_keyboard.py`（布局/键码/修饰键/分发/几何）|
+| 独立入口（菜单栏 App） | ✓ `src/menubar.py` |
 | 打包脚本 + 图标 | ⏳ 待写 |
 | 平板侧模块接入 | ⏳ 规划中 |
+
+## 预览
+
+```bash
+# 任意带 PyObjC 的 python 均可；离屏渲染，不弹窗口、不发按键
+python tools/preview.py            # 输出 tools/out/kb-light.png 与 kb-dark.png
+```
+
+设计稿：`sketches/001-native-macos/index.html`（macOS 原生风：毛玻璃底、白键帽、顶部快捷键行、1px 按下位移）。
 
 代码来源：从 [mipad-dp-touch](https://github.com/InYvn/mipad-dp-touch) 的 `attic/keyboard-mainwindow/` 迁出
 （那套实现已在真机上验证过：笔点输入框自动呼出、中文输入法正常）。
