@@ -554,6 +554,8 @@ class ScreenKeyboard(NSObject):
         return self.visible
 
     def fire_(self, key):
+        if getattr(self, "logger", None):
+            self.logger(key)
         if isinstance(key, str) and key.startswith("<SC:"):
             press_shortcut(int(key[4:-1]))
             return

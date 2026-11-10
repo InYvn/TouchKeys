@@ -8,7 +8,9 @@
 """
 
 import objc
+import os
 import sys
+import time
 
 from AppKit import (
     NSApplication, NSApplicationActivationPolicyAccessory, NSStatusBar,
@@ -23,7 +25,18 @@ import focuswatch as FW
 import touchkeys as TK
 
 TICK = 0.3
-AX_PANE = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+AX_PANE = ("x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension"
+           "?Privacy_Accessibility")
+LOG_PATH = os.path.expanduser("~/Library/Logs/TouchKeys.log")
+
+
+def log(msg):
+    try:
+        os.makedirs(os.path.dirname(LOG_PATH), exist_ok=True)
+        with open(LOG_PATH, "a") as f:
+            f.write("%s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), msg))
+    except Exception:
+        pass
 
 
 def ax_trusted(prompt=False):
@@ -70,6 +83,11 @@ class AppDelegate(NSObject):
         self.item_ax.setTarget_(self)
         menu.addItem_(self.item_ax)
 
+        reset_item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
+            "重置辅助功能授权并重新申请…", "resetPermission:", "")
+        reset_item.setTarget_(self)
+        menu.addItem_(reset_item)
+
         menu.addItem_(NSMenuItem.separatorItem())
         quit_item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
             "退出", "terminate:", "q")
@@ -80,6 +98,8 @@ class AppDelegate(NSObject):
 
         # 没权限时合成按键会被系统丢弃 —— 先弹系统授权框，2 秒后仍未授权再给说明。
         self.ax_ok = ax_trusted(prompt=True)
+        log("launch trusted=%s" % ax_trusted(False))
+        self.kb.logger = self.log_key_
         NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
             2.0, self, "permissionHint:", None, False)
 
@@ -93,6 +113,10 @@ class AppDelegate(NSObject):
         self.refresh_ax_()
 
     @objc.python_method
+    def log_key_(self, key):
+        log("key %r trusted=%s" % (key, ax_trusted(False)))
+
+    @objc.python_method
     def refresh_ax_(self):
         ok = ax_trusted(False)
         self.item_ax.setTitle_("辅助功能：已授权" if ok else "辅助功能：未授权（点此开启）")
@@ -101,6 +125,16 @@ class AppDelegate(NSObject):
         self.refresh_ax_()
         if not ax_trusted(False):
             self.openAccessibility_(None)
+
+    def resetPermission_(self, sender):
+        """adhoc 签名重打包后 TCC 可能对不上旧条目：清掉本 app 的条目再申请。"""
+        import subprocess
+        subprocess.run(["tccutil", "reset", "Accessibility",
+                        "io.github.inyvn.touchkeys"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        ax_trusted(prompt=True)
+        self.refresh_ax_()
+        self.openAccessibility_(None)
 
     def permissionHint_(self, timer):
         self.refresh_ax_()
@@ -171,6 +205,10 @@ def _selftest():
 def main():
     if "--selftest" in sys.argv:
         raise SystemExit(_selftest())
+    if "--ax" in sys.argv:
+        import json
+        print(json.dumps({"trusted": ax_trusted(False)}))
+        raise SystemExit(0)
     app = NSApplication.sharedApplication()
     app.setActivationPolicy_(NSApplicationActivationPolicyAccessory)
     delegate = AppDelegate.alloc().init()
