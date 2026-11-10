@@ -5,41 +5,37 @@
 为什么要自己画
 --------------
 macOS 自带的屏幕键盘没有公开 API 可以程序化唤起：
-  - 独立的 ``KeyboardViewer.app`` 从 macOS 13 起已从系统移除；
-  - 「辅助功能键盘」由 ``AccessibilityUIServer`` 提供，只能用户手动开；
-  - 写偏好域被保护、``launchctl`` 无权限、``killall`` 杀不掉。
+  - 独立的 KeyboardViewer.app 从 macOS 13 起已从系统移除；
+  - 「辅助功能键盘」由 AccessibilityUIServer 提供，只能用户手动开；
+  - 写偏好域被保护、launchctl 无权限、killall 杀不掉。
 
 所以自己画一个面板，点下去时合成真实按键事件（CGEvent）。好处是中文输入法、
 剪贴板快捷键、App 自身键位都照常工作 —— 系统收到的是真键盘事件。
 
 实现关键
 --------
-* 面板必须是 nonactivating panel + ``becomesKeyOnlyIfNeeded=True``，否则点键盘会把
-  焦点从输入框抢到面板上，之后合成的按键就全打给键盘自己了。
-* 用 ``orderFrontRegardless()`` 显示，不激活本 app（菜单栏程序是 accessory）。
-* 按键 View 覆写 ``acceptsFirstMouse_`` 返回 True：面板永远不是活动窗口，不这样
-  第一下点击会被系统吞掉。
+* 面板是 nonactivating panel + becomesKeyOnlyIfNeeded，点键盘不抢输入框焦点。
+* 整个键盘是**一个**自绘视图：一次 drawRect 画完所有键，鼠标事件自己做命中
+  测试。早先「每个键一个 NSView + layer-backed 容器」在真机上整块不渲染
+  （PDF 能画出来、窗口合成时空白），单视图方案绕开这个坑。
+* 视图覆写 acceptsFirstMouse_，否则非活动窗口的第一下点击会被系统吞掉。
 """
 
 import objc
 from AppKit import (
-    NSObject, NSColor, NSFont, NSMakeRect, NSInsetRect, NSPanel, NSScreen, NSEvent,
-    NSView, NSVisualEffectView, NSBackingStoreBuffered, NSStatusWindowLevel,
+    NSObject, NSColor, NSFont, NSMakeRect, NSPanel, NSScreen, NSEvent, NSView,
+    NSBackingStoreBuffered, NSStatusWindowLevel,
     NSWindowStyleMaskBorderless, NSWindowStyleMaskNonactivatingPanel,
     NSWindowCollectionBehaviorCanJoinAllSpaces,
     NSWindowCollectionBehaviorFullScreenAuxiliary,
-    NSVisualEffectBlendingModeBehindWindow, NSVisualEffectStateActive,
     NSBezierPath, NSFontAttributeName, NSForegroundColorAttributeName,
-    NSParagraphStyleAttributeName, NSTextAlignmentCenter, NSMakePoint,
-    NSBitmapImageFileTypePNG, NSPointInRect, NSMidX, NSMidY,
+    NSMakePoint, NSMidX, NSMidY, NSPointInRect, NSBitmapImageFileTypePNG,
+    NSImage, NSBitmapImageRep, NSApplication, NSApplicationActivationPolicyAccessory,
 )
-from AppKit import NSApplication, NSApplicationActivationPolicyAccessory
-from Foundation import NSAttributedString, NSMutableParagraphStyle
-from AppKit import NSImage, NSBitmapImageRep
+from Foundation import NSAttributedString
 from Quartz import (
     CGEventCreateKeyboardEvent, CGEventPost, CGEventSetFlags, CGEventSourceCreate,
     kCGEventSourceStateHIDSystemState, kCGHIDEventTap,
-    kCALayerMinXMaxYCorner, kCALayerMaxXMaxYCorner,
 )
 
 # ---------------------------------------------------------------- 键名
@@ -58,11 +54,10 @@ CMD = "<CMD>"
 FN = "<FN>"
 CAPS = "<CAPS>"
 SPACE = " "
-IME = "<IME>"          # 中英切换
-HIDE = "<HIDE>"        # 收起键盘
+IME = "<IME>"
+HIDE = "<HIDE>"
 
 # ---------------------------------------------------------------- 布局
-# 设计稿 001：顶部一行快捷键（当控制面板），下面 5 行 QWERTY。
 # 单元: (显示文本, Shift 文本, 键名, 权重, 类型)  类型: key / mod / accent
 R_DIGITS = [("`", "~"), ("1", "!"), ("2", "@"), ("3", "#"), ("4", "$"), ("5", "%"),
             ("6", "^"), ("7", "&"), ("8", "*"), ("9", "("), ("0", ")"),
@@ -107,7 +102,6 @@ def layout_rows():
 
 
 # ---------------------------------------------------------------- 虚拟键码
-# 取自 Carbon HIToolbox Events.h (kVK_*)，是稳定 ABI。
 KEYCODE = {
     "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8,
     "v": 9, "b": 11, "q": 12, "w": 13, "e": 14, "r": 15, "y": 16, "t": 17,
@@ -127,10 +121,8 @@ MODIFIER_FLAG = {SHIFT: 0x20000, CTRL: 0x40000, OPT: 0x80000, CMD: 0x100000,
                  FN: 0x800000}
 MODIFIERS = (SHIFT, CTRL, OPT, CMD, FN)
 
-# 中英切换的默认系统快捷键: Control+Space（macOS 出厂默认）。
 IME_KEYCODE = SPACE
 IME_FLAGS = MODIFIER_FLAG[CTRL]
-
 SHORTCUT_FLAGS = MODIFIER_FLAG[CMD]
 
 # ---------------------------------------------------------------- 尺寸
@@ -138,18 +130,18 @@ KEY_H = 62.0
 KEY_GAP = 8.0
 PAD = 12.0
 SC_H = 44.0
-RADIUS = 7.0
+RADIUS = 12.0
+KEY_RADIUS = 7.0
 GRAB_W, GRAB_H = 56.0, 5.0
 GRAB_GAP = 6.0
 PANEL_W = 1180.0
 PANEL_H = (PAD + SC_H + KEY_GAP + 5 * KEY_H + 4 * KEY_GAP
            + GRAB_GAP + GRAB_H + PAD)          # 429
-BOTTOM_MARGIN = 0.0                             # 贴着屏幕底边
+BOTTOM_MARGIN = 0.0
 INNER_W = PANEL_W - 2 * PAD
 
 
 def keycode_for(key):
-    """键名 -> 虚拟键码；未知返回 None。"""
     if key in SPECIAL_KEYCODE:
         return SPECIAL_KEYCODE[key]
     if key in MODIFIER_KEYCODE:
@@ -158,20 +150,41 @@ def keycode_for(key):
 
 
 def display_label(base, alt, shifted):
-    """按 Shift 状态取按键应显示的文本；没有 alt 的键永远显示 base。"""
     return alt if (shifted and alt) else base
 
 
 def row_widths(row):
-    """返回一行里每个键的像素宽度。权重之和决定单键宽度，行宽严格等于 INNER_W。"""
     gaps = KEY_GAP * (len(row) - 1)
     unit = (INNER_W - gaps) / sum(spec[3] for spec in row)
     return [spec[3] * unit for spec in row]
 
 
+def geometry():
+    """[(rect, label, key, kind, font_size)]，坐标原点在左下。"""
+    items = []
+    y = PANEL_H - PAD - SC_H
+    n = len(SHORTCUTS)
+    unit = (INNER_W - KEY_GAP * (n - 1)) / n
+    x = PAD
+    for label, kc in SHORTCUTS:
+        items.append((NSMakeRect(x, y, unit, SC_H), label, "<SC:%d>" % kc, "mod", 16.0))
+        x += unit + KEY_GAP
+    y -= KEY_GAP + KEY_H
+    for row in layout_rows():
+        widths = row_widths(row)
+        x = PAD
+        for i, (base, _alt, key, _w, kind) in enumerate(row):
+            font = 20.0 if kind == "key" else 15.0
+            if key == SPACE:
+                font = 15.0
+            items.append((NSMakeRect(x, y, widths[i], KEY_H), base, key, kind, font))
+            x += widths[i] + KEY_GAP
+        y -= KEY_H + KEY_GAP
+    return items
+
+
 # ---------------------------------------------------------------- 合成按键
 def post_keycode(keycode, flags=0):
-    """合成一次「按下 + 抬起」。返回是否成功。"""
     if keycode is None:
         return False
     src = CGEventSourceCreate(kCGEventSourceStateHIDSystemState)
@@ -188,13 +201,12 @@ def post_keycode(keycode, flags=0):
 
 
 def press_shortcut(keycode):
-    """快捷键行：Cmd + 键（esc 不带修饰）。"""
     flags = 0 if keycode == SPECIAL_KEYCODE[ESC] else SHORTCUT_FLAGS
     return post_keycode(keycode, flags)
 
 
 class KeyState:
-    """修饰键状态（点一下锁定，用掉一个普通键后自动解锁）。"""
+    """修饰键：点一下锁定，用掉一个普通键后自动解锁。"""
 
     def __init__(self):
         self.locked = set()
@@ -225,13 +237,11 @@ class KeyState:
 
 
 def press(key, state):
-    """处理一次按键。返回 (是否成功, 是否需要收起键盘)。"""
     if key == HIDE:
         return True, True
     if key == IME:
         return post_keycode(IME_KEYCODE, IME_FLAGS), False
     if key == CAPS:
-        # Caps Lock 是真实按键（键码 57），由系统维护锁定状态。
         return post_keycode(SPECIAL_KEYCODE[CAPS]), False
     if key in MODIFIERS:
         state.toggle(key)
@@ -246,168 +256,138 @@ def press(key, state):
     return ok, False
 
 
-# ---------------------------------------------------------------- 按键 View
-class KeyView(NSView):
-    """一个自绘键帽：圆角底、语义色、按下位移 1px。"""
+# ---------------------------------------------------------------- 单视图键盘
+class KeyboardView(NSView):
+    """整个键盘画在一个视图里：一次 drawRect 画完，鼠标事件自己命中测试。"""
+
+    def initWithOwner_(self, owner):
+        self = objc.super(KeyboardView, self).initWithFrame_(
+            NSMakeRect(0, 0, PANEL_W, PANEL_H))
+        if self is None:
+            return None
+        self.owner = owner
+        self.items = geometry()
+        self.pressed = None
+        return self
 
     def acceptsFirstMouse_(self, event):
         return True
 
-    def isFlipped(self):
-        return False
-
     @objc.python_method
-    def setup(self, label, key, kind, font_size, owner):
-        self.label = label
-        self.key = key
-        self.kind = kind
-        self.font_size = font_size
-        self.owner = owner
-        self.pressed = False
-        return self
-
-    # -- 颜色 ---------------------------------------------------------
-    @objc.python_method
-    def _fill_color(self):
-        if self.kind == "accent":
+    def _fill(self, kind, key):
+        locked = self.owner is not None and key in self.owner.state.locked
+        if kind == "accent" or locked:
             base = NSColor.controlAccentColor()
-        elif self.kind == "mod":
+        elif kind == "mod":
             base = NSColor.controlBackgroundColor().blendedColorWithFraction_ofColor_(
                 0.10, NSColor.labelColor())
         else:
             base = NSColor.controlBackgroundColor()
-        if self.pressed:
+        if self.pressed == key:
             base = base.blendedColorWithFraction_ofColor_(0.16, NSColor.labelColor())
-        elif self.owner is not None and self.key in self.owner.state.locked:
-            base = NSColor.controlAccentColor()
         return base
 
     @objc.python_method
-    def _text_color(self):
-        if self.kind == "accent" or (
-                self.owner is not None and self.key in self.owner.state.locked):
+    def _text_color(self, kind, key):
+        locked = self.owner is not None and key in self.owner.state.locked
+        if kind == "accent" or locked:
             return NSColor.whiteColor()
-        return NSColor.labelColor() if self.kind == "key" else NSColor.secondaryLabelColor()
+        return NSColor.labelColor() if kind == "key" else NSColor.secondaryLabelColor()
 
-    # -- 画 -----------------------------------------------------------
-    def drawRect_(self, rect):
-        rect = NSInsetRect(rect, 0.5, 0.5)
-        if self.pressed:
-            rect = NSMakeRect(rect.origin.x, rect.origin.y - 1.0,
-                              rect.size.width, rect.size.height)
-        path = NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(
-            rect, RADIUS, RADIUS)
-        self._fill_color().setFill()
-        path.fill()
-        NSColor.separatorColor().setStroke()
-        path.setLineWidth_(1.0)
-        path.stroke()
-
+    @objc.python_method
+    def _draw_label(self, text, rect, size, color):
         attrs = {
-            NSFontAttributeName: NSFont.systemFontOfSize_(self.font_size),
-            NSForegroundColorAttributeName: self._text_color(),
+            NSFontAttributeName: NSFont.systemFontOfSize_(size),
+            NSForegroundColorAttributeName: color,
         }
-        s = NSAttributedString.alloc().initWithString_attributes_(self.label, attrs)
-        size = s.size()
-        s.drawAtPoint_(NSMakePoint(NSMidX(rect) - size.width / 2.0,
-                                   NSMidY(rect) - size.height / 2.0))
+        s = NSAttributedString.alloc().initWithString_attributes_(text, attrs)
+        sz = s.size()
+        s.drawAtPoint_(NSMakePoint(NSMidX(rect) - sz.width / 2.0,
+                                   NSMidY(rect) - sz.height / 2.0))
 
-    # -- 鼠标 ---------------------------------------------------------
+    def drawRect_(self, rect):
+        bg = NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(
+            NSMakeRect(0, 0, PANEL_W, PANEL_H), RADIUS, RADIUS)
+        NSColor.windowBackgroundColor().colorWithAlphaComponent_(0.97).setFill()
+        bg.fill()
+        NSColor.separatorColor().setStroke()
+        bg.setLineWidth_(1.0)
+        bg.stroke()
+
+        # 快捷键行下的细分隔线
+        sep_y = PANEL_H - PAD - SC_H - KEY_GAP / 2.0
+        NSColor.separatorColor().setFill()
+        NSBezierPath.bezierPathWithRect_(
+            NSMakeRect(PAD, sep_y, INNER_W, 1.0)).fill()
+
+        shifted = self.owner is not None and self.owner.state.is_locked(SHIFT)
+        for (r, label, key, kind, size) in self.items:
+            shown = display_label(label, None, shifted)
+            rr = r
+            if self.pressed == key:
+                rr = NSMakeRect(r.origin.x, r.origin.y - 1.0,
+                                r.size.width, r.size.height)
+            path = NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(
+                rr, KEY_RADIUS, KEY_RADIUS)
+            self._fill(kind, key).setFill()
+            path.fill()
+            NSColor.separatorColor().setStroke()
+            path.setLineWidth_(1.0)
+            path.stroke()
+            self._draw_label(shown, rr, size, self._text_color(kind, key))
+
+        grab = NSMakeRect((PANEL_W - GRAB_W) / 2.0, PAD - 2.0, GRAB_W, GRAB_H)
+        NSColor.tertiaryLabelColor().setFill()
+        NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(
+            grab, GRAB_H / 2.0, GRAB_H / 2.0).fill()
+
+    @objc.python_method
+    def _hit(self, point):
+        grab_zone = NSMakeRect((PANEL_W - GRAB_W) / 2.0, PAD - 4.0,
+                               GRAB_W, GRAB_H + 8.0)
+        if NSPointInRect(point, grab_zone):
+            return HIDE
+        for (r, _label, key, _kind, _size) in self.items:
+            if NSPointInRect(point, r):
+                return key
+        return None
+
     def mouseDown_(self, event):
-        self.pressed = True
-        self.setNeedsDisplay_(True)
+        p = self.convertPoint_fromView_(event.locationInWindow(), None)
+        key = self._hit(p)
+        if key is not None:
+            self.pressed = key
+            self.setNeedsDisplay_(True)
 
     def mouseDragged_(self, event):
         p = self.convertPoint_fromView_(event.locationInWindow(), None)
-        inside = NSPointInRect(p, self.bounds())
-        if inside != self.pressed:
-            self.pressed = inside
+        key = self._hit(p)
+        if key != self.pressed:
+            self.pressed = key
             self.setNeedsDisplay_(True)
 
     def mouseUp_(self, event):
-        was = self.pressed
-        self.pressed = False
-        self.setNeedsDisplay_(True)
         p = self.convertPoint_fromView_(event.locationInWindow(), None)
-        if was and NSPointInRect(p, self.bounds()) and self.owner is not None:
-            self.owner.fire_(self.key)
-
-
-class PreviewRoot(NSView):
-    """离屏预览用的底：不启用 layer，保证导出时子视图会被真正绘制。"""
-
-    def drawRect_(self, rect):
-        path = NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(
-            rect, 12.0, 12.0)
-        NSColor.windowBackgroundColor().setFill()
-        path.fill()
-
-
-class GrabView(NSView):
-    """底部收起把手：点一下收起键盘。"""
-
-    def acceptsFirstMouse_(self, event):
-        return True
-
-    def drawRect_(self, rect):
-        w, h = GRAB_W, GRAB_H
-        r = NSMakeRect((rect.size.width - w) / 2.0, (rect.size.height - h) / 2.0, w, h)
-        path = NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(r, h / 2.0, h / 2.0)
-        NSColor.tertiaryLabelColor().setFill()
-        path.fill()
-
-    def mouseUp_(self, event):
-        if self.owner is not None:
-            self.owner.fire_(HIDE)
+        key = self.pressed
+        self.pressed = None
+        self.setNeedsDisplay_(True)
+        if key is not None and key == self._hit(p) and self.owner is not None:
+            self.owner.fire_(key)
 
 
 # ---------------------------------------------------------------- 面板
 class ScreenKeyboard(NSObject):
-    """浮动键盘面板。纯 UI，不含「什么时候该弹」的策略。"""
-
     def initWithCallback_(self, callback):
-        return self.initWithCallback_preview_(callback, False)
-
-    def initWithCallback_preview_(self, callback, preview):
         self = objc.super(ScreenKeyboard, self).init()
         if self is None:
             return None
-        self.callback = callback          # callback(hidden: bool) -> None
-        self.preview = bool(preview)
+        self.callback = callback
         self.panel = None
-        self.keys = []                    # [(view, key, base, alt)]
+        self.view = None
         self.state = KeyState()
         self.visible = False
         self._build()
         return self
-
-    # -- 构建 --------------------------------------------------------
-    @objc.python_method
-    def _background(self, rect):
-        if self.preview:
-            return PreviewRoot.alloc().initWithFrame_(rect)
-        bg = NSVisualEffectView.alloc().initWithFrame_(rect)
-        bg.setBlendingMode_(NSVisualEffectBlendingModeBehindWindow)
-        bg.setState_(NSVisualEffectStateActive)
-        try:
-            from AppKit import NSVisualEffectMaterialUnderWindowBackground
-            bg.setMaterial_(NSVisualEffectMaterialUnderWindowBackground)
-        except Exception:
-            bg.setMaterial_(0)
-        bg.setWantsLayer_(True)
-        bg.layer().setCornerRadius_(12.0)
-        bg.layer().setMasksToBounds_(True)
-        bg.layer().setMaskedCorners_(
-            kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner)
-        return bg
-
-    @objc.python_method
-    def _add_key(self, parent, rect, label, key, kind, font_size):
-        v = KeyView.alloc().initWithFrame_(rect)
-        v.setup(label, key, kind, font_size, self)
-        parent.addSubview_(v)
-        self.keys.append((v, key, label, None))
-        return v
 
     @objc.python_method
     def _build(self):
@@ -427,59 +407,13 @@ class ScreenKeyboard(NSObject):
             NSWindowCollectionBehaviorCanJoinAllSpaces
             | NSWindowCollectionBehaviorFullScreenAuxiliary)
 
-        bg = self._background(rect)
-        p.setContentView_(bg)
+        self.view = KeyboardView.alloc().initWithOwner_(self)
+        p.setContentView_(self.view)
 
-        top = PANEL_H - PAD
-
-        # 1) 快捷键行
-        n = len(SHORTCUTS)
-        unit = (INNER_W - KEY_GAP * (n - 1)) / n
-        x = PAD
-        y = top - SC_H
-        for label, kc in SHORTCUTS:
-            v = KeyView.alloc().initWithFrame_(
-                NSMakeRect(x, y, unit, SC_H))
-            v.setup(label, ("<SC:%d>" % kc), "mod", 16.0, self)
-            bg.addSubview_(v)
-            x += unit + KEY_GAP
-
-        # 快捷键行下的细分隔线
-        sep = NSView.alloc().initWithFrame_(
-            NSMakeRect(PAD, y - KEY_GAP / 2.0, INNER_W, 1.0))
-        sep.setWantsLayer_(True)
-        sep.layer().setBackgroundColor_(NSColor.separatorColor().CGColor())
-        bg.addSubview_(sep)
-
-        # 2) 五行主键区
-        rows = layout_rows()
-        y = y - KEY_GAP - KEY_H
-        for row in rows:
-            widths = row_widths(row)
-            x = PAD
-            for idx, (base, alt, key, _w, kind) in enumerate(row):
-                w = widths[idx]
-                font = 20.0 if kind == "key" else 15.0
-                if key == SPACE:
-                    font = 15.0
-                self._add_key(bg, NSMakeRect(x, y, w, KEY_H),
-                              base, key, kind, font)
-                x += w + KEY_GAP
-            y -= KEY_H + KEY_GAP
-
-        # 3) 收起把手
-        grab = GrabView.alloc().initWithFrame_(
-            NSMakeRect(PAD, PAD - 2.0, INNER_W, GRAB_H + 4.0))
-        grab.owner = self
-        bg.addSubview_(grab)
-
-    # -- 状态刷新 ----------------------------------------------------
     @objc.python_method
     def _reset_visual(self):
-        shifted = self.state.is_locked(SHIFT)
-        for (v, _key, base, alt) in self.keys:
-            v.label = display_label(base, alt, shifted)
-            v.setNeedsDisplay_(True)
+        if self.view is not None:
+            self.view.setNeedsDisplay_(True)
 
     @objc.python_method
     def _active_screen(self):
@@ -504,7 +438,6 @@ class ScreenKeyboard(NSObject):
         self.panel.setFrame_display_(
             ((x, f.origin.y + BOTTOM_MARGIN), (PANEL_W, PANEL_H)), True)
 
-    # -- 显示/隐藏 ---------------------------------------------------
     @objc.python_method
     def show(self):
         if self.visible:
@@ -532,13 +465,11 @@ class ScreenKeyboard(NSObject):
             self.show()
         return self.visible
 
-    # -- 按键 --------------------------------------------------------
     def fire_(self, key):
         if isinstance(key, str) and key.startswith("<SC:"):
-            kc = int(key[4:-1])
-            press_shortcut(kc)
+            press_shortcut(int(key[4:-1]))
             return
-        ok, want_hide = press(key, self.state)
+        _ok, want_hide = press(key, self.state)
         if want_hide:
             if self.callback:
                 self.callback(True)
@@ -547,30 +478,24 @@ class ScreenKeyboard(NSObject):
         if key in MODIFIERS or not self.state.locked:
             self._reset_visual()
 
-    # -- 离屏渲染（给设计预览 / 回归用） ------------------------------
     @objc.python_method
     def render_png(self, path):
         view = self.panel.contentView()
         view.layoutSubtreeIfNeeded()
-        # PDF 导出会走完整的 drawRect 层级（含子视图）；layer-backed 的窗口用
-        # cacheDisplay 只会拿到背景层，所以预览路径必须用 PDF 再栅格化。
         pdf = view.dataWithPDFInsideRect_(view.bounds())
         img = NSImage.alloc().initWithData_(pdf)
         if img is None:
             return False
-        tiff = img.TIFFRepresentation()
-        rep = NSBitmapImageRep.imageRepWithData_(tiff)
+        rep = NSBitmapImageRep.imageRepWithData_(img.TIFFRepresentation())
         data = rep.representationUsingType_properties_(NSBitmapImageFileTypePNG, {})
-        ok = bool(data.writeToFile_atomically_(path, True))
-        return ok
+        return bool(data.writeToFile_atomically_(path, True))
 
 
-# ---------------------------------------------------------------- 预览
 def render_preview(path, appearance=None):
     """离屏渲染一张预览图。appearance: None / "aqua" / "darkaqua"。"""
     app = NSApplication.sharedApplication()
     app.setActivationPolicy_(NSApplicationActivationPolicyAccessory)
-    kb = ScreenKeyboard.alloc().initWithCallback_preview_(None, True)
+    kb = ScreenKeyboard.alloc().initWithCallback_(None)
     if appearance:
         from AppKit import NSAppearance
         name = ("NSAppearanceNameDarkAqua" if appearance == "darkaqua"

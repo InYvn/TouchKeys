@@ -77,6 +77,9 @@ class AppDelegate(NSObject):
         self.timer = NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
             TICK, self, "tick:", None, True)
 
+        if "--show" in sys.argv:
+            self.kb.show()
+
     def openAccessibility_(self, sender):
         NSWorkspace.sharedWorkspace().openURL_(
             NSURL.URLWithString_(AX_PANE))
