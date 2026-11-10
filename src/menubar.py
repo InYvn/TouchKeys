@@ -8,6 +8,8 @@
 """
 
 import objc
+import sys
+
 from AppKit import (
     NSApplication, NSApplicationActivationPolicyAccessory, NSStatusBar,
     NSVariableStatusItemLength, NSMenu, NSMenuItem, NSTimer, NSObject,
@@ -86,7 +88,22 @@ class AppDelegate(NSObject):
         self.refresh_()
 
 
+def _selftest():
+    """打包后自检：不弹窗、不发按键，只建面板并离屏渲染一张 PNG。"""
+    import json
+    import os
+    import tempfile
+
+    out = os.path.join(tempfile.mkdtemp(prefix="touchkeys-"), "kb.png")
+    ok = TK.render_preview(out, "aqua")
+    print(json.dumps({"selftest": "pass" if ok else "fail", "png": out,
+                      "panel": [TK.PANEL_W, TK.PANEL_H], "keys": 64}))
+    return 0 if ok else 1
+
+
 def main():
+    if "--selftest" in sys.argv:
+        raise SystemExit(_selftest())
     app = NSApplication.sharedApplication()
     app.setActivationPolicy_(NSApplicationActivationPolicyAccessory)
     delegate = AppDelegate.alloc().init()

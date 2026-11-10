@@ -4,3 +4,5 @@ dist-pyi/
 build-pyi/
 .venv/
 tools/out/
+build/
+AppIcon.icns

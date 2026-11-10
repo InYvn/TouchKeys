@@ -28,8 +28,19 @@ macOS 自带的「辅助功能键盘」**没有任何公开 API** 可以程序�
 | 焦点监视（自动呼出/收回） | ✓ 代码已迁入（`src/focuswatch.py`）|
 | 配套测试 | ✓ `tests/test_keyboard.py`（布局/键码/修饰键/分发/几何）|
 | 独立入口（菜单栏 App） | ✓ `src/menubar.py` |
-| 打包脚本 + 图标 | ⏳ 待写 |
+| 打包脚本 + 图标 | ✓ `build_app.sh` / `make_dmg.sh` / `tools/make_icon.py` |
 | 平板侧模块接入 | ⏳ 规划中 |
+
+## 安装
+
+```bash
+./build_app.sh      # -> dist-pyi/TouchKeys.app（23MB，ad-hoc 签名，LSUIElement）
+./make_dmg.sh       # -> dist-pyi/TouchKeys-0.1.0.dmg
+```
+
+- 菜单栏程序：打开后右上角出现 ⌨，不进 Dock。
+- 首次打开被系统拦下（adhoc 签名，不是文件坏了）：系统设置 → 隐私与安全性 → 安全性 →「仍要打开」。
+- 「跟随输入框自动呼出」需要「辅助功能」权限；键盘合成的按键事件同样走这个权限。
 
 ## 预览
 
