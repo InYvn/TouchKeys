@@ -1,0 +1,71 @@
+[15:02:41] === 触控探针启动，持续 180 秒 ===
+[15:02:41] 屏幕[0] frame=1704x1136 @ 0,0
+[15:02:41] 选中：尺寸匹配平板的屏 1704x1136
+[15:02:41] 视图配置: acceptsTouchEvents=False allowedTouchTypes=1 wantsResting=True
+[15:02:41] 屏幕触控能力: touchCapabilities=1 _isTouchScreen=True
+[15:02:41] 窗口状态: isKey=False appActive=False
+[15:02:41] 手势识别器已加：pan direct (mask=1)
+[15:02:41] 手势识别器 indirect 注册失败: error('NSInternalInconsistencyException - Gesture recognizers do not support indirect touches')
+[15:02:41] HID 旁路监听失败: AttributeError('IOHIDManagerCreate')
+[15:02:41] 窗口已显示，等待触摸……
+[15:02:41] EVENT type=13(AppKitDefined) n=1 window='None'
+[15:02:42] EVENT type=13(AppKitDefined) n=2 window='<NSWindow: 0x77daf50000>'
+[15:02:42] 激活重试: isKey=True appActive=True acceptsTouch=False
+[15:02:47] EVENT type=5(鼠标移动) n=1 window='None'
+[15:02:47] EVENT type=5(鼠标移动) n=2 window='None'
+[15:02:47] EVENT type=8(光标进) n=1 window='<NSWindow: 0x77daf50000>'
+[15:02:47] EVENT type=8(光标进) n=2 window='<NSWindow: 0x77daf50000>'
+[15:02:47] EVENT type=9(光标出) n=1 window='<NSWindow: 0x77daf50000>'
+[15:02:48] EVENT type=14(SystemDefined) n=1 window='None'
+[15:02:48] EVENT type=1(左键按) n=1 window='<NSWindow: 0x77daf50000>'
+[15:02:48] EVENT type=6(左键拖) n=1 window='<NSWindow: 0x77daf50000>'
+[15:02:48] EVENT type=6(左键拖) n=2 window='<NSWindow: 0x77daf50000>'
+[15:02:48] PAN state=1 @ 414,621
+[15:02:48] PAN state=2 @ 415,621
+[15:02:48] PAN state=2 @ 416,621
+[15:02:48] PAN state=2 @ 418,622
+[15:02:48] PAN state=2 @ 421,623
+[15:02:48] PAN state=2 @ 426,623
+[15:02:48] PAN state=2 @ 432,624
+[15:02:48] PAN state=2 @ 440,625
+[15:02:48] PAN state=2 @ 451,626
+[15:02:48] PAN state=2 @ 464,627
+[15:02:48] PAN state=2 @ 480,628
+[15:02:48] PAN state=2 @ 500,630
+[15:02:48] PAN state=2 @ 523,632
+[15:02:48] PAN state=2 @ 551,634
+[15:02:48] PAN state=2 @ 583,637
+[15:02:48] PAN state=2 @ 614,640
+[15:02:48] PAN state=2 @ 649,643
+[15:02:48] PAN state=2 @ 686,645
+[15:02:48] PAN state=2 @ 722,647
+[15:02:48] PAN state=2 @ 761,649
+[15:02:48] PAN state=2 @ 791,651
+[15:02:48] EVENT type=9(光标出) n=2 window='<NSWindow: 0x77daf50000>'
+[15:02:48] PAN state=2 @ 819,655
+[15:02:48] PAN state=2 @ 847,659
+[15:02:48] PAN state=2 @ 871,661
+[15:02:48] PAN state=2 @ 894,663
+[15:02:48] PAN state=2 @ 915,665
+[15:02:48] PAN state=2 @ 933,667
+[15:02:48] PAN state=2 @ 951,669
+[15:02:48] PAN state=2 @ 966,671
+[15:02:48] PAN state=2 @ 978,673
+[15:02:48] PAN state=2 @ 990,675
+[15:02:48] PAN state=2 @ 1000,677
+[15:02:48] PAN state=2 @ 1007,678
+[15:02:48] PAN state=2 @ 1012,679
+[15:02:48] PAN state=2 @ 1015,680
+[15:02:49] PAN state=2 @ 1016,680
+[15:02:49] PAN state=2 @ 1016,680
+[15:02:49] EVENT type=14(SystemDefined) n=2 window='None'
+[15:02:49] EVENT type=2(左键抬) n=1 window='<NSWindow: 0x77daf50000>'
+[15:02:49] PAN state=3 @ 1016,680
+[15:02:49] EVENT type=1(左键按) n=2 window='<NSWindow: 0x77daf50000>'
+[15:02:51] EVENT type=2(左键抬) n=2 window='<NSWindow: 0x77daf50000>'
+[15:02:51] EVENT type=5(鼠标移动) n=200 window='None'
+[15:02:55] EVENT type=5(鼠标移动) n=400 window='<NSWindow: 0x77daf50000>'
+[15:02:56] EVENT type=6(左键拖) n=200 window='<NSWindow: 0x77daf50000>'
+[15:04:33] EVENT type=5(鼠标移动) n=600 window='<NSWindow: 0x77daf50000>'
+[15:04:36] EVENT type=5(鼠标移动) n=800 window='None'
+[15:05:41] === 探针结束（180 秒到）===

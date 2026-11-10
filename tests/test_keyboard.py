@@ -108,8 +108,13 @@ ok, hide = K.press(K.HIDE, st)
 check("收起键 -> 要求隐藏", hide and sent == [])
 
 sent.clear()
+import sys as _sys, types as _types
+_ims = _types.ModuleType("imeswitch")
+_ims.switch_next = lambda: "com.apple.keylayout.ABC"
+_sys.modules["imeswitch"] = _ims
 K.press(K.IME, st)
-check("中英 -> Ctrl+Space", sent == [(K.SPACE, K.MODIFIER_FLAG[K.CTRL])], "%s" % sent)
+check("中英 -> TIS 切输入源（不发快捷键）", sent == [], "%s" % sent)
+_sys.modules.pop("imeswitch", None)
 
 sent.clear()
 K.press(K.CAPS, st)

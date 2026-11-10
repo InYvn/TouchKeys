@@ -13,9 +13,11 @@ import sys
 import time
 
 from AppKit import (
-    NSApplication, NSApplicationActivationPolicyAccessory, NSStatusBar,
+    NSApplication, NSApplicationActivationPolicyAccessory,
+    NSApplicationActivationPolicyRegular, NSStatusBar,
     NSVariableStatusItemLength, NSMenu, NSMenuItem, NSTimer, NSObject,
-    NSWorkspace, NSURL, NSAlert,
+    NSWorkspace, NSURL, NSAlert, NSImage, NSImageSymbolConfiguration, NSFont,
+    NSWorkspaceDidActivateApplicationNotification, NSWorkspaceApplicationKey,
 )
 from ApplicationServices import (
     AXIsProcessTrustedWithOptions, kAXTrustedCheckOptionPrompt,
@@ -56,8 +58,23 @@ class AppDelegate(NSObject):
 
         bar = NSStatusBar.systemStatusBar()
         self.status = bar.statusItemWithLength_(NSVariableStatusItemLength)
-        self.status.button().setTitle_("⌨")
-        self.status.button().setToolTip_("TouchKeys — 屏幕键盘")
+        btn = self.status.button()
+        img = NSImage.imageWithSystemSymbolName_accessibilityDescription_("keyboard", None)
+        if img is not None:
+            cfg = NSImageSymbolConfiguration.configurationWithPointSize_weight_(17.0, 0.0)
+            img = img.imageWithSymbolConfiguration_(cfg)
+            img.setTemplate_(True)
+            btn.setImage_(img)
+        else:
+            btn.setTitle_("⌨")
+            btn.setFont_(NSFont.systemFontOfSize_(18.0))
+        btn.setToolTip_("TouchKeys — 屏幕键盘")
+
+        # 记住最近一个别的 App：点 Dock 图标时把焦点还回去，键盘不抢输入
+        self.last_front = None
+        NSWorkspace.sharedWorkspace().notificationCenter().addObserver_selector_name_object_(
+            self, "appActivated:",
+            NSWorkspaceDidActivateApplicationNotification, None)
 
         menu = NSMenu.alloc().init()
         self.item_toggle = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
@@ -73,18 +90,18 @@ class AppDelegate(NSObject):
 
         menu.addItem_(NSMenuItem.separatorItem())
         ax_item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
-            "打开辅助功能设置…", "openAccessibility:", "")
+            "打开『设备控制和数据访问』…", "openAccessibility:", "")
         ax_item.setTarget_(self)
         menu.addItem_(ax_item)
 
         menu.addItem_(NSMenuItem.separatorItem())
         self.item_ax = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
-            "辅助功能：检查中…", "checkPermission:", "")
+            "控制权限：检查中…", "checkPermission:", "")
         self.item_ax.setTarget_(self)
         menu.addItem_(self.item_ax)
 
         reset_item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
-            "重置辅助功能授权并重新申请…", "resetPermission:", "")
+            "重置控制权限授权并重新申请…", "resetPermission:", "")
         reset_item.setTarget_(self)
         menu.addItem_(reset_item)
 
@@ -106,11 +123,33 @@ class AppDelegate(NSObject):
         self.timer = NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
             TICK, self, "tick:", None, True)
 
+        # 常驻 Dock，但启动时不要把焦点从用户正在用的 App 抢走
+        NSApplication.sharedApplication().deactivate()
+
         if "--show" in sys.argv:
             self.kb.show()
 
     def menuNeedsUpdate_(self, menu):
         self.refresh_ax_()
+
+    def appActivated_(self, note):
+        info = note.userInfo()
+        app = info.get(NSWorkspaceApplicationKey) if info else None
+        if app is not None and app.bundleIdentifier() != "io.github.inyvn.touchkeys":
+            self.last_front = app
+
+    def applicationShouldHandleReopen_hasVisibleWindows_(self, app, flag):
+        """点 Dock 图标：呼出键盘，然后把焦点还给刚才那个 App。"""
+        self.showKeyboard_()
+        return True
+
+    @objc.python_method
+    def showKeyboard_(self):
+        self.kb.show()
+        self.fw.hold(0.6)
+        self.refresh_()
+        if self.last_front is not None:
+            self.last_front.activateWithOptions_(0)
 
     @objc.python_method
     def log_key_(self, key):
@@ -119,7 +158,7 @@ class AppDelegate(NSObject):
     @objc.python_method
     def refresh_ax_(self):
         ok = ax_trusted(False)
-        self.item_ax.setTitle_("辅助功能：已授权" if ok else "辅助功能：未授权（点此开启）")
+        self.item_ax.setTitle_("控制权限：已授权" if ok else "控制权限：未授权（点此开启）")
 
     def checkPermission_(self, sender):
         self.refresh_ax_()
@@ -141,10 +180,10 @@ class AppDelegate(NSObject):
         if ax_trusted(False):
             return
         a = NSAlert.alloc().init()
-        a.setMessageText_("TouchKeys 需要「辅助功能」权限")
+        a.setMessageText_("TouchKeys 需要「控制这台电脑」权限")
         a.setInformativeText_(
             "键盘是靠合成系统按键事件输入的。没有该权限时，点键位不会有任何反应。\n\n"
-            "系统设置 → 隐私与安全性 → 辅助功能 → 勾选 TouchKeys，然后重新打开本 App。")
+            "系统设置 → 隐私与安全性 → 设备控制和数据访问 → 在列表里打开 TouchKeys，然后重新打开本 App。")
         a.addButtonWithTitle_("打开系统设置")
         a.addButtonWithTitle_("稍后")
         NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
@@ -181,6 +220,7 @@ class AppDelegate(NSObject):
         self.fw.tick()
         if not self.fw.changed:
             return
+        log("focus text=%s role=%s" % (self.fw.is_text, self.fw.role))
         if self.fw.is_text:
             self.kb.show()
         else:
@@ -210,7 +250,8 @@ def main():
         print(json.dumps({"trusted": ax_trusted(False)}))
         raise SystemExit(0)
     app = NSApplication.sharedApplication()
-    app.setActivationPolicy_(NSApplicationActivationPolicyAccessory)
+    # 常驻 Dock：点 Dock 图标呼出键盘（reopen 后把焦点还给上一个 App）
+    app.setActivationPolicy_(NSApplicationActivationPolicyRegular)
     delegate = AppDelegate.alloc().init()
     app.setDelegate_(delegate)
     app.run()

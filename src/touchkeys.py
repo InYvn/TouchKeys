@@ -59,6 +59,7 @@ SPACE = " "
 IME = "<IME>"
 HIDE = "<HIDE>"
 COLLAPSE = "<COLLAPSE>"
+DRAG = "<DRAG>"
 
 # ---------------------------------------------------------------- 布局
 # 单元: (显示文本, Shift 文本, 键名, 权重, 类型)  类型: key / mod / accent
@@ -167,27 +168,30 @@ def row_widths(row):
 
 
 def geometry():
-    """[(rect, label, key, kind, font_size)]，坐标原点在左下。
+    """[(rect, label, alt, key, kind, font_size)]，坐标原点在左下。
 
-    快捷键行右侧留 34pt 给收起按钮（右上角）。
+    顶部一行：[拖动][10 个快捷键][收起]。
     """
     items = []
     y = PANEL_H - PAD - SC_H
     n = len(SHORTCUTS)
-    unit = (SC_ROW_W - KEY_GAP * (n - 1)) / n
-    x = PAD
+    x0 = PAD + BTN_W + BTN_GAP
+    unit = (INNER_W - 2 * (BTN_W + BTN_GAP) - KEY_GAP * (n - 1)) / n
+    x = x0
     for label, kc in SHORTCUTS:
-        items.append((NSMakeRect(x, y, unit, SC_H), label, "<SC:%d>" % kc, "mod", 16.0))
+        items.append((NSMakeRect(x, y, unit, SC_H), label, None,
+                      "<SC:%d>" % kc, "mod", 16.0))
         x += unit + KEY_GAP
     y -= KEY_GAP + KEY_H
     for row in layout_rows():
         widths = row_widths(row)
         x = PAD
-        for i, (base, _alt, key, _w, kind) in enumerate(row):
+        for i, (base, alt, key, _w, kind) in enumerate(row):
             font = 20.0 if kind == "key" else 15.0
             if key == SPACE:
                 font = 15.0
-            items.append((NSMakeRect(x, y, widths[i], KEY_H), base, key, kind, font))
+            items.append((NSMakeRect(x, y, widths[i], KEY_H), base, alt,
+                          key, kind, font))
             x += widths[i] + KEY_GAP
         y -= KEY_H + KEY_GAP
     return items
@@ -250,6 +254,13 @@ def press(key, state):
     if key == HIDE:
         return True, True
     if key == IME:
+        # 直接切系统输入源（TIS），不依赖用户是否开了 Ctrl+Space
+        try:
+            import imeswitch
+            if imeswitch.switch_next():
+                return True, False
+        except Exception:
+            pass
         return post_keycode(IME_KEYCODE, IME_FLAGS), False
     if key == CAPS:
         return post_keycode(SPECIAL_KEYCODE[CAPS]), False
@@ -334,8 +345,8 @@ class KeyboardView(NSView):
             NSMakeRect(PAD, sep_y, INNER_W, 1.0)).fill()
 
         shifted = self.owner is not None and self.owner.state.is_locked(SHIFT)
-        for (r, label, key, kind, size) in self.items:
-            shown = display_label(label, None, shifted)
+        for (r, label, alt, key, kind, size) in self.items:
+            shown = display_label(label, alt, shifted)
             rr = r
             if self.pressed == key:
                 rr = NSMakeRect(r.origin.x, r.origin.y - 1.0,
@@ -349,20 +360,9 @@ class KeyboardView(NSView):
             path.stroke()
             self._draw_label(shown, rr, size, self._text_color(kind, key))
 
-        # 右上角：收起键盘
-        cr = self.collapse_rect()
-        if self.pressed == COLLAPSE:
-            cr = NSMakeRect(cr.origin.x, cr.origin.y - 1.0,
-                            cr.size.width, cr.size.height)
-        cpath = NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(
-            cr, KEY_RADIUS, KEY_RADIUS)
-        NSColor.controlBackgroundColor().blendedColorWithFraction_ofColor_(
-            0.10, NSColor.labelColor()).setFill()
-        cpath.fill()
-        NSColor.separatorColor().setStroke()
-        cpath.setLineWidth_(1.0)
-        cpath.stroke()
-        self._draw_label("⌄", cr, 16.0, NSColor.secondaryLabelColor())
+        # 左上角：拖动把手；右上角：收起
+        self._draw_button(self.drag_rect(), "⠿", self.pressed == DRAG)
+        self._draw_button(self.collapse_rect(), "⌄", self.pressed == COLLAPSE)
 
         grab = NSMakeRect((PANEL_W - GRAB_W) / 2.0, PAD - 2.0, GRAB_W, GRAB_H)
         NSColor.tertiaryLabelColor().setFill()
@@ -370,19 +370,40 @@ class KeyboardView(NSView):
             grab, GRAB_H / 2.0, GRAB_H / 2.0).fill()
 
     @objc.python_method
+    def _draw_button(self, r, glyph, pressed):
+        rr = r
+        if pressed:
+            rr = NSMakeRect(r.origin.x, r.origin.y - 1.0, r.size.width, r.size.height)
+        path = NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(
+            rr, KEY_RADIUS, KEY_RADIUS)
+        NSColor.controlBackgroundColor().blendedColorWithFraction_ofColor_(
+            0.10, NSColor.labelColor()).setFill()
+        path.fill()
+        NSColor.separatorColor().setStroke()
+        path.setLineWidth_(1.0)
+        path.stroke()
+        self._draw_label(glyph, rr, 16.0, NSColor.secondaryLabelColor())
+
+    @objc.python_method
+    def drag_rect(self):
+        return NSMakeRect(PAD, PANEL_H - PAD - SC_H, BTN_W, SC_H)
+
+    @objc.python_method
     def collapse_rect(self):
-        return NSMakeRect(PAD + SC_ROW_W + BTN_GAP, PANEL_H - PAD - SC_H,
+        return NSMakeRect(PAD + INNER_W - BTN_W, PANEL_H - PAD - SC_H,
                           BTN_W, SC_H)
 
     @objc.python_method
     def _hit(self, point):
+        if NSPointInRect(point, self.drag_rect()):
+            return DRAG
         if NSPointInRect(point, self.collapse_rect()):
             return COLLAPSE
         grab_zone = NSMakeRect((PANEL_W - GRAB_W) / 2.0, PAD - 4.0,
                                GRAB_W, GRAB_H + 8.0)
         if NSPointInRect(point, grab_zone):
             return HIDE
-        for (r, _label, key, _kind, _size) in self.items:
+        for (r, _label, _alt, key, _kind, _size) in self.items:
             if NSPointInRect(point, r):
                 return key
         return None
@@ -390,16 +411,14 @@ class KeyboardView(NSView):
     def mouseDown_(self, event):
         p = self.convertPoint_fromView_(event.locationInWindow(), None)
         key = self._hit(p)
-        if key is not None:
-            self.pressed = key
-            self.dragging = False
-            self.setNeedsDisplay_(True)
+        if key is None:
             return
-        # 空白处按住可以拖动整个键盘
-        self.dragging = True
-        self.pressed = None
-        self._drag_mouse = NSEvent.mouseLocation()
-        self._drag_origin = self.owner.panel.frame().origin
+        self.pressed = key
+        self.setNeedsDisplay_(True)
+        if key == DRAG:
+            self.dragging = True
+            self._drag_mouse = NSEvent.mouseLocation()
+            self._drag_origin = self.owner.panel.frame().origin
 
     def mouseDragged_(self, event):
         if getattr(self, "dragging", False):
@@ -410,13 +429,15 @@ class KeyboardView(NSView):
             return
         p = self.convertPoint_fromView_(event.locationInWindow(), None)
         key = self._hit(p)
-        if key != self.pressed:
+        if key != self.pressed and key != DRAG:
             self.pressed = key
             self.setNeedsDisplay_(True)
 
     def mouseUp_(self, event):
         if getattr(self, "dragging", False):
             self.dragging = False
+            self.pressed = None
+            self.setNeedsDisplay_(True)
             if self.owner is not None:
                 self.owner.save_position()
             return
@@ -561,9 +582,9 @@ class ScreenKeyboard(NSObject):
             return
         _ok, want_hide = press(key, self.state)
         if want_hide:
+            self.hide("收起键")
             if self.callback:
                 self.callback(True)
-            self.hide("收起键")
             return
         if key in MODIFIERS or not self.state.locked:
             self._reset_visual()
