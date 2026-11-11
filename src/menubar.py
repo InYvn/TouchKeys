@@ -139,15 +139,19 @@ class AppDelegate(NSObject):
             self.last_front = app
 
     def applicationShouldHandleReopen_hasVisibleWindows_(self, app, flag):
-        """点 Dock 图标：呼出键盘，然后把焦点还给刚才那个 App。"""
-        self.showKeyboard_()
+        """点 Dock 图标：键盘没显示就呼出，已显示就收起。"""
+        self.toggleFromDock_()
         return True
 
     @objc.python_method
-    def showKeyboard_(self):
-        self.kb.show()
-        self.fw.hold(0.6)
+    def toggleFromDock_(self):
+        if self.kb.visible:
+            self.kb.hide("Dock 切换")
+        else:
+            self.kb.show()
+            self.fw.hold(0.6)
         self.refresh_()
+        # 不管显示还是收起，都把焦点还给刚才那个 App，别让 Dock 点击抢焦点
         if self.last_front is not None:
             self.last_front.activateWithOptions_(0)
 
