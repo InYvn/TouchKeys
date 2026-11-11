@@ -256,7 +256,10 @@ def press(key, state):
     if key == IME:
         # 直接切系统输入源（TIS），不依赖用户是否开了 Ctrl+Space
         try:
-            import imeswitch
+            try:
+                from . import imeswitch
+            except ImportError:
+                import imeswitch
             if imeswitch.switch_next():
                 return True, False
         except Exception:

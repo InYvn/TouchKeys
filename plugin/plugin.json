@@ -1,0 +1,10 @@
+{
+  "id": "touchkeys",
+  "name": "屏幕键盘（TouchKeys）",
+  "blurb": "触屏副屏用的浮动键盘：点按合成真实按键、支持中英切换与焦点跟随。",
+  "version": "0.1.0",
+  "min_host": "2.0.0",
+  "api": 1,
+  "entry": "touchkeys_plugin",
+  "size_note": "约 40 KB"
+}
