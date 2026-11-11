@@ -128,6 +128,9 @@ class AppDelegate(NSObject):
 
         if "--show" in sys.argv:
             self.kb.show()
+        if "--auto" in sys.argv:
+            self.auto = True
+            self.item_auto.setState_(1)
 
     def menuNeedsUpdate_(self, menu):
         self.refresh_ax_()
@@ -222,9 +225,17 @@ class AppDelegate(NSObject):
         if not self.auto:
             return
         self.fw.tick()
-        if not self.fw.changed:
+        role = self.fw.diag.get("role")
+        pid = self.fw.diag.get("pid")
+        if not self.fw.changed and role == getattr(self, "_last_role", None) \
+                and pid == getattr(self, "_last_pid", None):
             return
-        log("focus text=%s role=%s" % (self.fw.is_text, self.fw.role))
+        self._last_role, self._last_pid = role, pid
+        log("focus text=%s role=%s sub=%s err=%s pid=%s app=%s bundle=%s web=%s" % (
+            self.fw.is_text, role, self.fw.diag.get("sub"),
+            self.fw.diag.get("err"), pid,
+            self.fw.diag.get("app"), self.fw.diag.get("bundle"),
+            self.fw.diag.get("web")))
         if self.fw.is_text:
             self.kb.show()
         else:

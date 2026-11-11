@@ -3,16 +3,10 @@
 """焦点监视 —— 判断 macOS 的键盘焦点是否落在「可输入文本控件」上。
 
 用途: 笔尖点中输入框 -> 自动呼出屏幕键盘; 焦点离开 -> 自动收回。
-见 dptouch_keyboard.py 的键盘本体。
 
-实现说明
---------
-* 只用**公开** AX (Accessibility) API, 复用「辅助功能」权限(与合成鼠标事件同一个)。
-* 用**轮询**而不是 AXObserver:
-  - AXObserver 要针对每个前台 app 单独注册、还要处理 app 切换/退出, 坑多;
-  - 单次 AX 查询在本机 <1ms, 0.3s 轮一次完全无感, 且跨 app 行为一致。
-* **任何一步失败都返回安全值 False**, 绝不抛异常: 没给权限时这个功能应当只是
-  "不工作", 而不是把整个 app 带崩。
+浏览器网页内的输入框（Edge / Chrome 等 Chromium 系）默认不会出现在 AX 树里，
+需要先给该 App 的 AX 元素打开 AXEnhancedUserInterface（Chromium 的公开约定），
+否则系统级 AXFocusedUIElement 只会返回 None 或 AXWebArea。
 """
 
 import time
@@ -20,9 +14,13 @@ import time
 try:
     from ApplicationServices import (
         AXUIElementCreateSystemWide,
+        AXUIElementCreateApplication,
         AXUIElementCopyAttributeValue,
+        AXUIElementSetAttributeValue,
+        AXUIElementGetPid,
         kAXFocusedUIElementAttribute,
         kAXRoleAttribute,
+        kAXSubroleAttribute,
         kAXEnabledAttribute,
     )
     _AX_OK = True
@@ -45,6 +43,24 @@ NON_TEXT_ROLES = frozenset((
     "AXImage", "AXLink", "AXGroup", "AXWebArea", "AXScrollArea",
 ))
 
+# Chromium 系浏览器：必须显式打开网页 AX 树
+BROWSERS = frozenset((
+    "com.microsoft.edgemac",
+    "com.microsoft.edgemac.beta",
+    "com.microsoft.edgemac.dev",
+    "com.google.Chrome",
+    "com.google.Chrome.beta",
+    "com.google.Chrome.canary",
+    "org.chromium.Chromium",
+    "com.brave.Browser",
+    "com.vivaldi.Vivaldi",
+    "com.operasoftware.Opera",
+    "company.thebrowser.Browser",     # Arc
+))
+
+_enhanced_at = {}          # pid -> monotonic 时间
+_enhanced_log = []         # [(pid, bundle, ok)]
+
 
 def ax_available():
     """AX API 是否导入成功(不代表有权限)。"""
@@ -64,20 +80,108 @@ def _attr(el, name):
     return val if err == 0 else None
 
 
-def _focused_element():
+def _attr_err(el, name):
+    """(值, 错误码) —— 诊断用。"""
     try:
-        return _attr(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute)
+        err, val = AXUIElementCopyAttributeValue(el, name, None)
+        return (val if err == 0 else None), err
+    except Exception as e:
+        return None, -1
+
+
+def front_app():
+    """(pid, bundle_id, name)。"""
+    try:
+        from AppKit import NSWorkspace
+        a = NSWorkspace.sharedWorkspace().frontmostApplication()
+        if a is None:
+            return (0, "", "")
+        return (a.processIdentifier(), a.bundleIdentifier() or "", a.localizedName() or "")
     except Exception:
-        return None
+        return (0, "", "")
+
+
+def enable_web_accessibility(pid, force=False):
+    """给 Chromium 系 App 打开 AXEnhancedUserInterface，让网页控件进 AX 树。
+
+    每次调用带 3 秒节流；返回是否真的下发过。
+    """
+    if not _AX_OK or not pid:
+        return False
+    now = time.monotonic()
+    if not force and now - _enhanced_at.get(pid, 0.0) < 3.0:
+        return False
+    _enhanced_at[pid] = now
+    ok = False
+    try:
+        app_el = AXUIElementCreateApplication(pid)
+        for attr in ("AXEnhancedUserInterface", "AXManualAccessibility"):
+            try:
+                err = AXUIElementSetAttributeValue(app_el, attr, True)
+                ok = ok or err == 0
+            except Exception:
+                pass
+    except Exception:
+        pass
+    if ok and (pid, "") not in _enhanced_log:
+        _enhanced_log.append((pid, ""))
+    return ok
+
+
+def _focused_element():
+    """系统级焦点元素；取不到时退回前台 App 的 AXFocusedUIElement。"""
+    el, _err = _attr_err(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute)
+    if el is not None:
+        return el
+    pid, _bundle, _name = front_app()
+    if pid:
+        try:
+            app_el = AXUIElementCreateApplication(pid)
+            el, _err = _attr_err(app_el, kAXFocusedUIElementAttribute)
+            return el
+        except Exception:
+            return None
+    return None
+
+
+def focused_info():
+    """(是否可输入, role, diag dict)。diag 用于日志定位。"""
+    diag = {"role": None, "sub": None, "err": None, "pid": None,
+            "app": "", "bundle": "", "enabled": None, "web": False}
+    if not _AX_OK:
+        diag["err"] = "no-ax-module"
+        return False, None, diag
+    fpid, bundle, name = front_app()
+    diag.update({"app": name, "bundle": bundle, "pid": fpid})
+    if bundle in BROWSERS:
+        diag["web"] = True
+        enable_web_accessibility(fpid)
+    el = _focused_element()
+    if el is None:
+        return False, None, diag
+    try:
+        ep = AXUIElementGetPid(el)
+        diag["pid"] = int(ep)
+    except Exception:
+        pass
+    role, err = _attr_err(el, kAXRoleAttribute)
+    diag["err"] = err
+    role = str(role) if role is not None else None
+    diag["role"] = role
+    sub = _attr(el, kAXSubroleAttribute)
+    diag["sub"] = str(sub) if sub is not None else None
+    if role not in TEXT_ROLES:
+        return False, role, diag
+    en = _attr(el, kAXEnabledAttribute)
+    diag["enabled"] = None if en is None else bool(en)
+    if en is not None and not bool(en):
+        return False, role, diag
+    return True, role, diag
 
 
 def focused_role():
     """当前系统级焦点元素的 AXRole(失败返回 None)。"""
-    el = _focused_element()
-    if el is None:
-        return None
-    role = _attr(el, kAXRoleAttribute)
-    return str(role) if role is not None else None
+    return focused_info()[1]
 
 
 def focused_is_text():
@@ -85,20 +189,8 @@ def focused_is_text():
 
     不确定的一律 False: 宁可少弹一次键盘, 也不要在用户点按钮/菜单时冒出键盘。
     """
-    if not _AX_OK:
-        return False, None
-    el = _focused_element()
-    if el is None:
-        return False, None
-    role = _attr(el, kAXRoleAttribute)
-    role = str(role) if role is not None else None
-    if role not in TEXT_ROLES:
-        return False, role
-    # 灰掉的输入框不接受输入
-    en = _attr(el, kAXEnabledAttribute)
-    if en is not None and not bool(en):
-        return False, role
-    return True, role
+    ok, role, _diag = focused_info()
+    return ok, role
 
 
 class FocusWatcher:
@@ -123,6 +215,7 @@ class FocusWatcher:
         self.polls = 0
         self.hold_until = 0.0        # 到这个时刻之前不改变状态
         self._next = 0.0
+        self.diag = {}
 
     def hold(self, seconds=0.6):
         """压住 <seconds> 秒内的状态变化(防抖)。"""
@@ -141,7 +234,8 @@ class FocusWatcher:
             return self.is_text
         self._next = now + self.interval
         self.polls += 1
-        ok, role = focused_is_text()
+        ok, role, diag = focused_info()
+        self.diag = diag
         if now < self.hold_until:
             # 防抖窗口内: 丢弃结果, 但记下角色便于日志
             self.role = role
