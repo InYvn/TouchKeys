@@ -34,16 +34,28 @@ macOS 自带的「辅助功能键盘」**没有任何公开 API** 可以程序�
 ## 安装
 
 ```bash
-./build_app.sh      # -> dist-pyi/TouchKeys.app（23MB，ad-hoc 签名，LSUIElement）
+./tools/make_signing_cert.sh   # 只跑一次：生成固定自签证书
+./build_app.sh      # -> dist-pyi/TouchKeys.app（24MB，固定证书签名，常驻 Dock）
 ./make_dmg.sh       # -> dist-pyi/TouchKeys-0.1.0.dmg
 ```
 
 - 菜单里可开「跟随输入框自动呼出」：地址栏立即可用；Chromium 系浏览器（Edge）**网页内输入框首次点击约 1.5 秒后**才被识别（浏览器懒加载 AX 树），之后即时。
-- Dock：App 常驻 Dock，点 Dock 图标直接呼出键盘，并自动把焦点还给刚才那个 App（不会抢走输入框焦点）。
+- Dock：App 常驻 Dock，点 Dock 图标直接呼出键盘，再点一次收起，并自动把焦点还给刚才那个 App。
 - 键盘在**左上角 `⠿` 拖动把手**上按住拖动，松手后记住位置；右上角 `⌄` 收起键盘，底部把手也能收起。空白处不再触发拖动。
-- 首次打开被系统拦下（adhoc 签名，不是文件坏了）：系统设置 → 隐私与安全性 → 安全性 →「仍要打开」。
-- 输入权限：合成按键需要「辅助功能」。**macOS 27.3 里位置是 隐私与安全性 → 设备控制和数据访问，在列表里把 TouchKeys 打开**（旧系统叫「辅助功能」；27.3 没有单独叫“辅助功能”的子项）。勾选后退出重开。
-- ad-hoc 签名每次重新构建都会改变，系统授权会失效，需要重新勾一次；不重打包就一直有效。
+- 首次打开被系统拦下（自签/未公证，不是文件坏了）：系统设置 → 隐私与安全性 → 安全性 →「仍要打开」。
+- 输入权限：**macOS 27.3 里位置是 隐私与安全性 → 设备控制和数据访问，在列表里把 TouchKeys 打开**（旧系统叫「辅助功能」）。勾选后退出重开。
+
+### 签名：重打包不再重新授权
+
+`tools/make_signing_cert.sh` 生成固定自签证书 `TouchKeys Local Signing`：
+
+- 证书与私钥在独立 keychain：`~/Library/Keychains/touchkeys-signing.keychain-db`
+- keychain 密码随机生成，存 `~/.config/touchkeys/signing.pass`（600）
+- 证书标记为用户级受信任根（仅代码签名用途），`codesign` 才把它算作 valid identity
+
+designated requirement 是 `identifier "io.github.inyvn.touchkeys" and certificate root = H"5f2529…"`，
+**不含内容哈希**，所以每次重打包 TCC 授权都继续有效。自签 App 仍会被 Gatekeeper 判 `rejected`（另一条线）。
+撤销信任：`security delete-certificate -c "TouchKeys Local Signing"`。
 
 ## 预览
 

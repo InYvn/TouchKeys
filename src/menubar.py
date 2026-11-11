@@ -115,7 +115,9 @@ class AppDelegate(NSObject):
 
         # 没权限时合成按键会被系统丢弃 —— 先弹系统授权框，2 秒后仍未授权再给说明。
         self.ax_ok = ax_trusted(prompt=True)
-        log("launch trusted=%s" % ax_trusted(False))
+        _ok, _role, _d = FW.focused_info()
+        log("launch trusted=%s ax_probe_err=%s role=%s app=%s" % (
+            ax_trusted(False), _d.get("err"), _role, _d.get("app")))
         self.kb.logger = self.log_key_
         NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
             2.0, self, "permissionHint:", None, False)

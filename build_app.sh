@@ -60,10 +60,19 @@ echo "==> Info.plist"
 /usr/libexec/PlistBuddy -c "Delete :LSUIElement" "$PLIST" 2>/dev/null || true
 /usr/libexec/PlistBuddy -c "Add :LSMinimumSystemVersion string 13.0" "$PLIST" 2>/dev/null || true
 
-echo "==> ad-hoc 签名"
-codesign --force --deep --sign - "$OUT/$APP_NAME.app"
+echo "==> 签名"
+IDENTITY="${CODESIGN_IDENTITY:-TouchKeys Local Signing}"
+KEYCHAIN="${TOUCHKEYS_KEYCHAIN:-$HOME/Library/Keychains/touchkeys-signing.keychain-db}"
+if security find-identity -v -p codesigning "$KEYCHAIN" 2>/dev/null | grep -q "$IDENTITY"; then
+  echo "    固定证书: $IDENTITY"
+  codesign --force --deep --sign "$IDENTITY" --keychain "$KEYCHAIN" "$OUT/$APP_NAME.app"
+else
+  echo "    未找到固定证书，退回 ad-hoc（先跑 ./tools/make_signing_cert.sh）"
+  codesign --force --deep --sign - "$OUT/$APP_NAME.app"
+fi
 codesign --verify --deep --strict "$OUT/$APP_NAME.app"
 echo "    signature ok"
+codesign -d -r- "$OUT/$APP_NAME.app" 2>/dev/null | sed 's/^/    /'
 
 echo "==> 打包后自检"
 "$OUT/$APP_NAME.app/Contents/MacOS/$APP_NAME" --selftest
