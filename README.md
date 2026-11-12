@@ -1,6 +1,6 @@
-# TouchKeys — 给触屏显示器用的 macOS 屏幕键盘
+# TouchKeys — macOS 触控屏幕键盘
 
-把 iPad / 安卓平板当 Mac 副屏时，系统自带的屏幕键盘**打不开也用不顺**。TouchKeys 是一个屏幕键盘：点一下就在触屏上弹出，点键位直接输入到 Mac 当前的焦点里。
+任何能给 Mac 提供触控输入的设备（触屏显示器、便携触屏、带触控的副屏……）都能用：点一下就在屏幕上弹出，按下的键直接进入当前焦点所在的输入框，不抢焦点、不打断你正在做的事。
 
 ## 截图
 
@@ -12,49 +12,44 @@
 
 ![TouchKeys 深色键盘](docs/screenshots/kb-dark.png)
 
-## 设计要点
+## 特点
 
-- **非激活面板**（`nonactivating NSPanel` + `becomesKeyOnlyIfNeeded`）—— 点键盘**不会抢走当前 App 的焦点**，这是能用的前提。
-- **真实按键事件** —— 不注入文本，走 `CGEvent` 合成，输入法/快捷键全部正常。
-- **焦点感知**（可选）—— 笔尖点中输入框自动呼出、焦点离开自动收回（`focuswatch.py`，只用公开 AX API，复用「辅助功能」权限）。
-- **纯 UI + 策略分离** —— `touchkeys.py` 只管画和发事件；"什么时候弹"由调用方决定，方便以后被别的程序当模块接入。
-
-## 现状
-
-| 部分 | 状态 |
-| --- | --- |
-| 键盘本体（快捷键行 + 5 行 QWERTY） | ✓ 按设计稿 001 重写（`src/touchkeys.py`，1180×429）|
-| 焦点监视（自动呼出/收回） | ✓ 代码已迁入（`src/focuswatch.py`）|
-| 配套测试 | ✓ `tests/test_keyboard.py`（布局/键码/修饰键/分发/几何）|
-| 菜单栏 App 入口 | ✓ `src/menubar.py` |
-| 打包脚本 + 图标 | ✓ `build_app.sh` / `make_dmg.sh` / `tools/make_icon.py` |
-| 平板侧模块接入 | ⏳ 规划中 |
+- **非激活面板**（`nonactivating NSPanel` + `becomesKeyOnlyIfNeeded`）—— 点键盘不会把焦点从当前 App 抢走，这是能用的前提。
+- **真实按键事件** —— 走 `CGEvent` 合成，输入法、快捷键、组合键都按系统规则处理，不是往输入框里塞文本。
+- **焦点感知**（可选）—— 笔尖点中输入框自动呼出、焦点离开自动收回，只用公开的 AX API。
+- **随手摆放** —— 左上角 `⠿` 拖动把手，松手记住位置；右上角 `⌄` 或底部把手收起；Dock / 菜单栏图标随时呼出。
+- **中英切换** —— 走系统输入源（TIS），不依赖 `Ctrl+Space` 有没有被别的 App 占用。
+- **UI 与策略分离** —— 既能作为独立 App 常驻，也能被其他应用以插件形式在进程内加载。
 
 ## 安装
 
+1. 下载 `TouchKeys-<版本>.dmg`，打开后把 **TouchKeys** 拖进「应用程序」。
+2. 首次打开如果被系统拦下（应用未公证，不是文件损坏）：打开 **系统设置 → 隐私与安全性**，在「安全性」一栏点被拦那条的 **「仍要打开」**，再确认一次。
+3. 授权：**系统设置 → 隐私与安全性 → 设备控制和数据访问**，在列表里打开 TouchKeys（更早的 macOS 里这一项叫「辅助功能」）。改完退出重开。
+
+## 使用
+
+- 点 Dock 图标或菜单栏图标呼出键盘；再点一次收起，并把焦点还给刚才那个 App。
+- 键盘左上角 `⠿` 是拖动把手，按住拖到想要的位置；空白处按住不会拖动。
+- 右上角 `⌄` 收起；底部把手也能收起。
+- 菜单里可以打开「跟随输入框自动呼出」：地址栏立即可用；Chromium 系浏览器网页内的输入框首次点击约 1.5 秒后才被识别（浏览器懒加载 AX 树），之后即时。
+- 底部 `中/英` 键切换系统输入源。
+
+## 作为插件嵌入其他应用
+
+仓库同时发布 `touchkeys-plugin-<版本>.zip`。宿主 App 从包内 `plugin.json` 读取 `id / version / min_host / api`，用 `importlib` 在进程内加载，调用 `create(on_hide=..., log=...)` 得到控制器，再调 `show / hide / toggle / is_visible / set_auto / tick / close`。
+
+插件只包含键盘本身，不带菜单栏、Dock 入口和权限检查——这些由宿主负责。插件运行在宿主进程里，共用宿主的「设备控制和数据访问」授权。
+
+## 构建
+
 ```bash
 ./tools/make_signing_cert.sh   # 只跑一次：生成固定自签证书
-./build_app.sh      # -> dist-pyi/TouchKeys.app（24MB，固定证书签名，常驻 Dock）
-./make_dmg.sh       # -> dist-pyi/TouchKeys-0.1.0.dmg
+./build_app.sh                 # -> dist-pyi/TouchKeys.app
+./make_dmg.sh                  # -> dist-pyi/TouchKeys-<版本>.dmg
 ```
 
-- 菜单里可开「跟随输入框自动呼出」：地址栏立即可用；Chromium 系浏览器（Edge）**网页内输入框首次点击约 1.5 秒后**才被识别（浏览器懒加载 AX 树），之后即时。
-- Dock：App 常驻 Dock，点 Dock 图标直接呼出键盘，再点一次收起，并自动把焦点还给刚才那个 App。
-- 键盘在**左上角 `⠿` 拖动把手**上按住拖动，松手后记住位置；右上角 `⌄` 收起键盘，底部把手也能收起。空白处不再触发拖动。
-- 首次打开被系统拦下（自签/未公证，不是文件坏了）：系统设置 → 隐私与安全性 → 安全性 →「仍要打开」。
-- 输入权限：**macOS 27.3 里位置是 隐私与安全性 → 设备控制和数据访问，在列表里把 TouchKeys 打开**（旧系统叫「辅助功能」）。勾选后退出重开。
-
-### 签名：重打包不再重新授权
-
-`tools/make_signing_cert.sh` 生成固定自签证书 `TouchKeys Local Signing`：
-
-- 证书与私钥在独立 keychain：`~/Library/Keychains/touchkeys-signing.keychain-db`
-- keychain 密码随机生成，存 `~/.config/touchkeys/signing.pass`（600）
-- 证书标记为用户级受信任根（仅代码签名用途），`codesign` 才把它算作 valid identity
-
-designated requirement 是 `identifier "io.github.inyvn.touchkeys" and certificate root = H"5f2529…"`，
-**不含内容哈希**，所以每次重打包 TCC 授权都继续有效。自签 App 仍会被 Gatekeeper 判 `rejected`（另一条线）。
-撤销信任：`security delete-certificate -c "TouchKeys Local Signing"`。
+固定自签证书（`TouchKeys Local Signing`）让 designated requirement 不含内容哈希，重打包后系统授权继续有效；自签仍未公证，所以首次打开要走上面的「仍要打开」。
 
 ## 预览
 

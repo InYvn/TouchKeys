@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""TouchKeys 插件入口 —— 由宿主（Mipad DP Touch）动态加载。
+"""TouchKeys 插件入口 —— 由宿主 App 动态加载。
 
 宿主约定（api = 1）:
     mod = <import touchkeys_plugin>

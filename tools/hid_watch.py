@@ -9,10 +9,14 @@
 用法: python hid_watch.py [秒数]
 """
 import ctypes
+import os
 import sys
 import time
 
-sys.path.insert(0, "/Volumes/macDisk/Projects/mipad-dp-touch/src")
+_src = os.environ.get("HID_BRIDGE_SRC")
+if not _src:
+    raise SystemExit("请设置 HID_BRIDGE_SRC 指向包含 hid_bridge.py 的目录")
+sys.path.insert(0, _src)
 
 import hid_bridge as hb  # noqa: E402
 
