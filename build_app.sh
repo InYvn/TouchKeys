@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 
 VENV=.venv
 APP_NAME="TouchKeys"
-VER="0.1.0"
+VER="0.1.2"
 BUNDLE_ID="io.github.inyvn.touchkeys"
 OUT="dist-pyi"
 
