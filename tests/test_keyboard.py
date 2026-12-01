@@ -52,17 +52,21 @@ for k in set(allkeys):
 check("所有按键都有虚拟键码", not bad, "缺: %s" % bad)
 print("== 2.5 数字小键盘层 ==")
 nrows = K.layout_rows("num")
-check("小键盘 5 行", len(nrows) == 5, "got %d" % len(nrows))
-check("小键盘每行 4 键", all(len(r) == 4 for r in nrows))
+check("小键盘 4 行", len(nrows) == 4, "got %d" % len(nrows))
+check("小键盘每行 5 键", all(len(r) == 5 for r in nrows))
 nkeys = [spec[2] for row in nrows for spec in row]
 check("小键盘含 0-9", all(str(d) in nkeys for d in range(10)), "got %s" % nkeys)
-check("小键盘含 + - * /", all(op in nkeys for op in ("+", "-", "*", "/")))
-check("小键盘含退格/回车", K.BACKSPACE in nkeys and K.RETURN in nkeys)
-check("小键盘含 ABC 返回", K.LAYER in nkeys)
+check("小键盘含 + % - @ .", all(op in nkeys for op in ("+", "%", "-", "@", ".")))
+check("小键盘含退格/回车/空格", all(k in nkeys for k in (K.BACKSPACE, K.RETURN, K.SPACE)))
+check("小键盘含 符/返回", K.LAYER_SYM in nkeys and K.LAYER_ABC in nkeys)
 for i, row in enumerate(nrows, 1):
     total = sum(K.row_widths(row)) + K.KEY_GAP * (len(row) - 1)
     check("小键盘第 %d 行铺满" % i, abs(total - K.INNER_W) < 1e-6,
           "got %.3f vs %.3f" % (total, K.INNER_W))
+srows = K.layout_rows("sym")
+check("符号层 4 行 6 列", len(srows) == 4 and all(len(r) == 6 for r in srows))
+check("符号层含返回", any(spec[2] == K.LAYER_ABC for r in srows for spec in r))
+
 check("中/英 在 caps 位", rows[2][0][2] == K.IME)
 check("123 在原中/英位", rows[4][7][2] == K.LAYER)
 

@@ -59,6 +59,8 @@ SPACE = " "
 IME = "<IME>"
 HIDE = "<HIDE>"
 LAYER = "<LAYER>"
+LAYER_SYM = "<SYM>"
+LAYER_ABC = "<ABC>"
 COLLAPSE = "<COLLAPSE>"
 DRAG = "<DRAG>"
 
@@ -87,19 +89,30 @@ def _letters(rows, kind="key"):
     return [(lbl, alt, lbl, 1.0, kind) for (lbl, alt) in rows]
 
 
+def _char(c, kind="key"):
+    return (c, None, c, 1.0, kind)
+
+
 def numpad_rows():
-    """数字小键盘层：4 列，右侧 + - * / ⌫，左下角 ABC 返回。"""
+    """数字层：4 行 × 5 列，按参考图（左侧 + % - 符，1-9 居中，右列 ⌫ . @）。"""
     return [
-        [("7", None, "7", 1.0, "key"), ("8", None, "8", 1.0, "key"),
-         ("9", None, "9", 1.0, "key"), ("⌫", None, BACKSPACE, 1.0, "mod")],
-        [("4", None, "4", 1.0, "key"), ("5", None, "5", 1.0, "key"),
-         ("6", None, "6", 1.0, "key"), ("+", None, "+", 1.0, "key")],
-        [("1", None, "1", 1.0, "key"), ("2", None, "2", 1.0, "key"),
-         ("3", None, "3", 1.0, "key"), ("-", None, "-", 1.0, "key")],
-        [("0", None, "0", 1.0, "key"), (".", None, ".", 1.0, "key"),
-         ("/", None, "/", 1.0, "key"), ("*", None, "*", 1.0, "key")],
-        [("ABC", None, LAYER, 1.0, "accent"), ("空格", None, SPACE, 2.0, "key"),
-         ("=", None, "=", 1.0, "key"), ("⏎", None, RETURN, 1.0, "mod")],
+        [_char("+"), _char("1"), _char("2"), _char("3"),
+         ("⌫", None, BACKSPACE, 1.0, "mod")],
+        [_char("%"), _char("4"), _char("5"), _char("6"), _char(".")],
+        [_char("-"), _char("7"), _char("8"), _char("9"), _char("@")],
+        [("符", None, LAYER_SYM, 1.0, "accent"), ("返回", None, LAYER_ABC, 1.0, "accent"),
+         _char("0"), ("空格", None, SPACE, 1.4, "key"), ("⏎", None, RETURN, 1.0, "mod")],
+    ]
+
+
+def symbol_rows():
+    """符号层：4 行 × 6 列。"""
+    return [
+        [_char("!"), _char("@"), _char("#"), _char("$"), _char("%"), _char("^")],
+        [_char("&"), _char("*"), _char("("), _char(")"), _char("["), _char("]")],
+        [_char("{"), _char("}"), _char("\\"), _char("|"), _char("-"), _char("_")],
+        [_char("+"), _char("="), _char("/"), _char("<"), _char(">"),
+         ("返回", None, LAYER_ABC, 1.0, "accent")],
     ]
 
 
@@ -107,6 +120,8 @@ def layout_rows(mode="abc"):
     """返回 5 行按键定义（纯数据，方便离线单测）。mode: abc / num。"""
     if mode == "num":
         return numpad_rows()
+    if mode == "sym":
+        return symbol_rows()
     row1 = _letters(R_DIGITS) + [("delete", None, BACKSPACE, WIDE, "mod")]
     row2 = ([("tab", None, TAB, WIDE, "mod")] + _letters(R_ALPHA1)
             + [("\\", "|", "\\", 1.0, "key")])
@@ -143,6 +158,14 @@ MODIFIER_KEYCODE = {SHIFT: 56, CTRL: 59, OPT: 58, CMD: 55, FN: 63}
 MODIFIER_FLAG = {SHIFT: 0x20000, CTRL: 0x40000, OPT: 0x80000, CMD: 0x100000,
                  FN: 0x800000}
 MODIFIERS = (SHIFT, CTRL, OPT, CMD, FN)
+
+# 上档符号 -> 基键（发送时自动带 Shift）
+SHIFT_CHARS = {
+    "!": "1", "@": "2", "#": "3", "$": "4", "%": "5", "^": "6",
+    "&": "7", "*": "8", "(": "9", ")": "0", "_": "-", "+": "=",
+    "{": "[", "}": "]", "|": "\\", ":": ";", '"': "'", "<": ",",
+    ">": ".", "?": "/", "~": "`",
+}
 
 IME_KEYCODE = SPACE
 IME_FLAGS = MODIFIER_FLAG[CTRL]
@@ -201,18 +224,22 @@ def geometry(mode="abc"):
         items.append((NSMakeRect(x, y, unit, SC_H), label, None,
                       "<SC:%d>" % kc, "mod", 16.0))
         x += unit + KEY_GAP
-    y -= KEY_GAP + KEY_H
-    for row in layout_rows(mode):
+    rows = layout_rows(mode)
+    nrow = len(rows)
+    area_h = 5 * KEY_H + 4 * KEY_GAP
+    row_h = (area_h - (nrow - 1) * KEY_GAP) / nrow
+    y -= KEY_GAP + row_h
+    for row in rows:
         widths = row_widths(row)
         x = PAD
         for i, (base, alt, key, _w, kind) in enumerate(row):
             font = 20.0 if kind == "key" else 15.0
             if key == SPACE:
                 font = 15.0
-            items.append((NSMakeRect(x, y, widths[i], KEY_H), base, alt,
+            items.append((NSMakeRect(x, y, widths[i], row_h), base, alt,
                           key, kind, font))
             x += widths[i] + KEY_GAP
-        y -= KEY_H + KEY_GAP
+        y -= row_h + KEY_GAP
     return items
 
 
@@ -288,11 +315,11 @@ def press(key, state):
     if key in MODIFIERS:
         state.toggle(key)
         return True, False
-    kc = keycode_for(key)
+    kc = keycode_for(SHIFT_CHARS.get(key, key))
     if kc is None:
         return False, False
     flags = state.flags()
-    if key in ("+", "*"):
+    if key in SHIFT_CHARS:
         flags |= MODIFIER_FLAG[SHIFT]
     ok = post_keycode(kc, flags)
     if ok:
@@ -603,8 +630,8 @@ class ScreenKeyboard(NSObject):
     def fire_(self, key):
         if getattr(self, "logger", None):
             self.logger(key)
-        if key == LAYER:
-            self.layer = "num" if self.layer == "abc" else "abc"
+        if key in (LAYER, LAYER_SYM, LAYER_ABC):
+            self.layer = {LAYER: "num", LAYER_SYM: "sym", LAYER_ABC: "abc"}[key]
             self.view.items = geometry(self.layer)
             self._reset_visual()
             return
