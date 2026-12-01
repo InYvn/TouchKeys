@@ -58,6 +58,7 @@ CAPS = "<CAPS>"
 SPACE = " "
 IME = "<IME>"
 HIDE = "<HIDE>"
+LAYER = "<LAYER>"
 COLLAPSE = "<COLLAPSE>"
 DRAG = "<DRAG>"
 
@@ -86,12 +87,30 @@ def _letters(rows, kind="key"):
     return [(lbl, alt, lbl, 1.0, kind) for (lbl, alt) in rows]
 
 
-def layout_rows():
-    """返回 5 行按键定义（纯数据，方便离线单测）。"""
+def numpad_rows():
+    """数字小键盘层：4 列，右侧 + - * / ⌫，左下角 ABC 返回。"""
+    return [
+        [("7", None, "7", 1.0, "key"), ("8", None, "8", 1.0, "key"),
+         ("9", None, "9", 1.0, "key"), ("⌫", None, BACKSPACE, 1.0, "mod")],
+        [("4", None, "4", 1.0, "key"), ("5", None, "5", 1.0, "key"),
+         ("6", None, "6", 1.0, "key"), ("+", None, "+", 1.0, "key")],
+        [("1", None, "1", 1.0, "key"), ("2", None, "2", 1.0, "key"),
+         ("3", None, "3", 1.0, "key"), ("-", None, "-", 1.0, "key")],
+        [("0", None, "0", 1.0, "key"), (".", None, ".", 1.0, "key"),
+         ("/", None, "/", 1.0, "key"), ("*", None, "*", 1.0, "key")],
+        [("ABC", None, LAYER, 1.0, "accent"), ("空格", None, SPACE, 2.0, "key"),
+         ("=", None, "=", 1.0, "key"), ("⏎", None, RETURN, 1.0, "mod")],
+    ]
+
+
+def layout_rows(mode="abc"):
+    """返回 5 行按键定义（纯数据，方便离线单测）。mode: abc / num。"""
+    if mode == "num":
+        return numpad_rows()
     row1 = _letters(R_DIGITS) + [("delete", None, BACKSPACE, WIDE, "mod")]
     row2 = ([("tab", None, TAB, WIDE, "mod")] + _letters(R_ALPHA1)
             + [("\\", "|", "\\", 1.0, "key")])
-    row3 = ([("caps", None, CAPS, WIDE, "mod")] + _letters(R_ALPHA2)
+    row3 = ([("中/英", None, IME, WIDE, "accent")] + _letters(R_ALPHA2)
             + [("return", None, RETURN, WIDE, "mod")])
     row4 = ([("shift", None, SHIFT, WIDE, "mod")] + _letters(R_ALPHA3)
             + [("shift", None, SHIFT, WIDE, "mod")])
@@ -99,7 +118,7 @@ def layout_rows():
             ("⌥", None, OPT, 1.0, "mod"), ("⌘", None, CMD, 1.0, "mod"),
             ("空格", None, SPACE, SPACE_W, "key"),
             ("⌘", None, CMD, 1.0, "mod"), ("⌥", None, OPT, 1.0, "mod"),
-            ("中/英", None, IME, 1.0, "accent"),
+            ("123", None, LAYER, 1.0, "mod"),
             ("◀", None, LEFT, 1.0, "mod"), ("▼", None, DOWN, 1.0, "mod"),
             ("▶", None, RIGHT, 1.0, "mod")]
     return [row1, row2, row3, row4, row5]
@@ -167,7 +186,7 @@ def row_widths(row):
     return [spec[3] * unit for spec in row]
 
 
-def geometry():
+def geometry(mode="abc"):
     """[(rect, label, alt, key, kind, font_size)]，坐标原点在左下。
 
     顶部一行：[拖动][10 个快捷键][收起]。
@@ -183,7 +202,7 @@ def geometry():
                       "<SC:%d>" % kc, "mod", 16.0))
         x += unit + KEY_GAP
     y -= KEY_GAP + KEY_H
-    for row in layout_rows():
+    for row in layout_rows(mode):
         widths = row_widths(row)
         x = PAD
         for i, (base, alt, key, _w, kind) in enumerate(row):
@@ -207,8 +226,7 @@ def post_keycode(keycode, flags=0):
         ev = CGEventCreateKeyboardEvent(src, keycode, is_down)
         if ev is None:
             continue
-        if flags:
-            CGEventSetFlags(ev, flags)
+        CGEventSetFlags(ev, flags)
         CGEventPost(kCGHIDEventTap, ev)
         ok = True
     return ok
@@ -274,6 +292,8 @@ def press(key, state):
     if kc is None:
         return False, False
     flags = state.flags()
+    if key in ("+", "*"):
+        flags |= MODIFIER_FLAG[SHIFT]
     ok = post_keycode(kc, flags)
     if ok:
         state.consume()
@@ -462,6 +482,7 @@ class ScreenKeyboard(NSObject):
         self.panel = None
         self.view = None
         self.state = KeyState()
+        self.layer = "abc"
         self.visible = False
         self._build()
         return self
@@ -566,6 +587,8 @@ class ScreenKeyboard(NSObject):
         self.panel.orderOut_(None)
         self.visible = False
         self.state.clear()
+        self.layer = "abc"
+        self.view.items = geometry("abc")
         self._reset_visual()
         return True
 
@@ -580,6 +603,11 @@ class ScreenKeyboard(NSObject):
     def fire_(self, key):
         if getattr(self, "logger", None):
             self.logger(key)
+        if key == LAYER:
+            self.layer = "num" if self.layer == "abc" else "abc"
+            self.view.items = geometry(self.layer)
+            self._reset_visual()
+            return
         if isinstance(key, str) and key.startswith("<SC:"):
             press_shortcut(int(key[4:-1]))
             return
