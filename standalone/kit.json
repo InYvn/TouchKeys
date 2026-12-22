@@ -1,0 +1,8 @@
+{
+  "brand": "TouchKeys",
+  "files": {
+    "build.py": "c55931de01878d58d60c31db590ab8fcfd9859563b97777e08dc7447cbbf12e2",
+    "requirements.txt": "5a21c84054617452c6d36212d4dac78f9eb9b4a431327464561c8281ae13ecfd",
+    "shared/LICENSE": "6237787e95e1dbc1c52a5364aff9d25d778d82d9d6d222f76cb9b79f87f88a1f"
+  }
+}

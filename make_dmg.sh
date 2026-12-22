@@ -14,19 +14,15 @@ echo "==> 准备内容"
 cp -R "$APP" "$STAGE/"
 ln -s /Applications "$STAGE/应用程序"
 cat > "$STAGE/首次打开请看这里.txt" <<'TXT'
-TouchKeys 是菜单栏程序：打开后屏幕右上角出现 ⌨ 图标，不会出现在 Dock 里。
-
-首次打开若被系统拦下（adhoc 签名，不是文件坏了）：
-  系统设置 → 隐私与安全性 → 安全性 → 「仍要打开」
-
-使用：
-  - 点 ⌨ → 显示键盘 / 收起键盘
-  - 菜单里可开启「跟随输入框自动呼出」
-  - 自动呼出需要「辅助功能」权限：系统设置 → 隐私与安全性 → 辅助功能
+TouchKeys · 屏幕键盘
+拖入「应用程序」后再启动。
+屏幕键盘默认手动显示。点菜单栏的键盘图标或 Dock 图标收放。只为 TouchKeys 开启所需的控制权限。跟随输入框默认关闭。
+发送虚拟按键需要控制权限。跟随输入框为可选功能，需要辅助功能。不会记录键名、读取输入框内容或监听实体键盘。
+本地签名，未经 Apple 公证。请核对来源和校验值。遇到文件损坏或恶意软件提示时，请停止安装。
 TXT
 
 echo "==> 创建 DMG"
-hdiutil create -volname "TouchKeys" -srcfolder "$STAGE" -ov -format UDZO "$OUT" >/dev/null
+hdiutil create -volname "TouchKeys" -srcfolder "$STAGE" -ov -format ULMO "$OUT" >/dev/null
 echo "==> 完成: $OUT"
 shasum -a 256 "$OUT"
 du -sh "$OUT"

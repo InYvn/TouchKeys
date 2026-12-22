@@ -6,3 +6,4 @@ build-pyi/
 tools/out/
 build/
 AppIcon.icns
+dist/

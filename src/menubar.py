@@ -1,19 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""TouchKeys 菜单栏入口。
-
-- 状态栏一个 ⌨ 图标，菜单里显示/收起键盘；
-- 可选「跟随输入框自动呼出」：用 focuswatch 轮询 AX 焦点，笔点进输入框就弹，
-  焦点离开就收（需要「辅助功能」权限，没权限时只是不自动，不影响手动）。
-"""
+"""Menu bar and Dock launcher. Sending events and observing focus are separate choices."""
 
 import objc
-import os
 import sys
-import time
 
 from AppKit import (
-    NSApplication, NSApplicationActivationPolicyAccessory,
+    NSApplication,
     NSApplicationActivationPolicyRegular, NSStatusBar,
     NSVariableStatusItemLength, NSMenu, NSMenuItem, NSTimer, NSObject,
     NSWorkspace, NSURL, NSAlert, NSImage, NSImageSymbolConfiguration, NSFont,
@@ -23,22 +16,22 @@ from ApplicationServices import (
     AXIsProcessTrustedWithOptions, kAXTrustedCheckOptionPrompt,
 )
 
+from Quartz import CGPreflightPostEventAccess, CGRequestPostEventAccess
+
 import focuswatch as FW
 import touchkeys as TK
 
 TICK = 0.3
 AX_PANE = ("x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension"
            "?Privacy_Accessibility")
-LOG_PATH = os.path.expanduser("~/Library/Logs/TouchKeys.log")
 
 
-def log(msg):
+def can_type():
+    """Read-only. Never invoke the system permission request here."""
     try:
-        os.makedirs(os.path.dirname(LOG_PATH), exist_ok=True)
-        with open(LOG_PATH, "a") as f:
-            f.write("%s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), msg))
+        return bool(CGPreflightPostEventAccess())
     except Exception:
-        pass
+        return False
 
 
 def ax_trusted(prompt=False):
@@ -100,11 +93,6 @@ class AppDelegate(NSObject):
         self.item_ax.setTarget_(self)
         menu.addItem_(self.item_ax)
 
-        reset_item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
-            "重置控制权限授权并重新申请…", "resetPermission:", "")
-        reset_item.setTarget_(self)
-        menu.addItem_(reset_item)
-
         menu.addItem_(NSMenuItem.separatorItem())
         quit_item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
             "退出", "terminate:", "q")
@@ -113,26 +101,46 @@ class AppDelegate(NSObject):
         self.status.setMenu_(menu)
         menu.setDelegate_(self)
 
-        # 没权限时合成按键会被系统丢弃 —— 先弹系统授权框，2 秒后仍未授权再给说明。
-        self.ax_ok = ax_trusted(prompt=True)
-        _ok, _role, _d = FW.focused_info()
-        log("launch trusted=%s ax_probe_err=%s role=%s app=%s" % (
-            ax_trusted(False), _d.get("err"), _role, _d.get("app")))
-        self.kb.logger = self.log_key_
-        NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
-            2.0, self, "permissionHint:", None, False)
-
+        self.kb.can_type = can_type
+        self.refresh_ax_()
         self.timer = NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
             TICK, self, "tick:", None, True)
 
         # 常驻 Dock，但启动时不要把焦点从用户正在用的 App 抢走
         NSApplication.sharedApplication().deactivate()
 
-        if "--show" in sys.argv:
+        if can_type():
             self.kb.show()
-        if "--auto" in sys.argv:
-            self.auto = True
-            self.item_auto.setState_(1)
+            self.refresh_()
+        else:
+            self.explain_(False)
+        if "--auto" in sys.argv and ax_trusted() and can_type():
+            self.toggleAuto_(None)
+
+    @objc.python_method
+    def explain_(self, focus):
+        a = NSAlert.alloc().init()
+        a.setMessageText_("允许跟随输入框？" if focus else "允许 TouchKeys 发送按键？")
+        a.setInformativeText_(
+            ("开启后会检查前台应用的焦点控件类型，用于自动显示和隐藏键盘。不会读取输入框内容。"
+             "你也可以关闭此项，继续从菜单栏手动显示键盘。" if focus else
+             "只有你点屏幕键盘时才向当前应用发送按键。不会记录键名或监听实体键盘。"
+             "拒绝后可以从菜单栏的键盘图标重新申请。") +
+            "\n\n请在「系统设置 → 隐私与安全性 → 辅助功能（设备控制和数据访问）」中只勾选 TouchKeys。")
+        a.addButtonWithTitle_("打开系统设置…")
+        a.addButtonWithTitle_("稍后").setKeyEquivalent_("\x1b")
+        NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
+        if a.runModal() == 1000:
+            try:
+                if focus:
+                    ax_trusted(prompt=True)
+                else:
+                    CGRequestPostEventAccess()
+            except Exception:
+                pass
+            self.openAccessibility_(None)
+        NSApplication.sharedApplication().deactivate()
+        self.refresh_ax_()
 
     def menuNeedsUpdate_(self, menu):
         self.refresh_ax_()
@@ -150,6 +158,9 @@ class AppDelegate(NSObject):
 
     @objc.python_method
     def toggleFromDock_(self):
+        if not can_type():
+            self.explain_(False)
+            return
         if self.kb.visible:
             self.kb.hide("Dock 切换")
         else:
@@ -161,42 +172,13 @@ class AppDelegate(NSObject):
             self.last_front.activateWithOptions_(0)
 
     @objc.python_method
-    def log_key_(self, key):
-        log("key %r trusted=%s" % (key, ax_trusted(False)))
-
-    @objc.python_method
     def refresh_ax_(self):
-        ok = ax_trusted(False)
-        self.item_ax.setTitle_("控制权限：已授权" if ok else "控制权限：未授权（点此开启）")
+        self.item_ax.setTitle_("按键发送已允许" if can_type() else "允许发送按键…")
 
     def checkPermission_(self, sender):
-        self.refresh_ax_()
-        if not ax_trusted(False):
-            self.openAccessibility_(None)
-
-    def resetPermission_(self, sender):
-        """adhoc 签名重打包后 TCC 可能对不上旧条目：清掉本 app 的条目再申请。"""
-        import subprocess
-        subprocess.run(["tccutil", "reset", "Accessibility",
-                        "io.github.inyvn.touchkeys"],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        ax_trusted(prompt=True)
-        self.refresh_ax_()
-        self.openAccessibility_(None)
-
-    def permissionHint_(self, timer):
-        self.refresh_ax_()
-        if ax_trusted(False):
-            return
-        a = NSAlert.alloc().init()
-        a.setMessageText_("TouchKeys 需要「控制这台电脑」权限")
-        a.setInformativeText_(
-            "键盘是靠合成系统按键事件输入的。没有该权限时，点键位不会有任何反应。\n\n"
-            "系统设置 → 隐私与安全性 → 设备控制和数据访问 → 在列表里打开 TouchKeys，然后重新打开本 App。")
-        a.addButtonWithTitle_("打开系统设置")
-        a.addButtonWithTitle_("稍后")
-        NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
-        if a.runModal() == 1000:
+        if not can_type():
+            self.explain_(False)
+        else:
             self.openAccessibility_(None)
 
     def openAccessibility_(self, sender):
@@ -205,11 +187,20 @@ class AppDelegate(NSObject):
 
     # -- 菜单 --------------------------------------------------------
     def toggle_(self, sender):
+        if not can_type():
+            self.explain_(False)
+            return
         self.kb.toggle()
         self.fw.hold(0.6)
         self.refresh_()
 
     def toggleAuto_(self, sender):
+        if not self.auto and not can_type():
+            self.explain_(False)
+            return
+        if not self.auto and not ax_trusted():
+            self.explain_(True)
+            return
         self.auto = not self.auto
         self.item_auto.setState_(1 if self.auto else 0)
         if not self.auto:
@@ -224,7 +215,14 @@ class AppDelegate(NSObject):
 
     # -- 自动呼出 ----------------------------------------------------
     def tick_(self, timer):
+        if self.kb.visible and not can_type():
+            self.kb.hide("权限已关闭")
+            self.refresh_()
         if not self.auto:
+            return
+        if not can_type() or not ax_trusted():
+            self.toggleAuto_(None)
+            self.refresh_()
             return
         self.fw.tick()
         role = self.fw.diag.get("role")
@@ -233,11 +231,6 @@ class AppDelegate(NSObject):
                 and pid == getattr(self, "_last_pid", None):
             return
         self._last_role, self._last_pid = role, pid
-        log("focus text=%s role=%s sub=%s err=%s pid=%s app=%s bundle=%s web=%s" % (
-            self.fw.is_text, role, self.fw.diag.get("sub"),
-            self.fw.diag.get("err"), pid,
-            self.fw.diag.get("app"), self.fw.diag.get("bundle"),
-            self.fw.diag.get("web")))
         if self.fw.is_text:
             self.kb.show()
         else:
@@ -252,9 +245,10 @@ def _selftest():
     import os
     import tempfile
 
-    out = os.path.join(tempfile.mkdtemp(prefix="touchkeys-"), "kb.png")
-    ok = TK.render_preview(out, "aqua")
-    print(json.dumps({"selftest": "pass" if ok else "fail", "png": out,
+    with tempfile.TemporaryDirectory(prefix="touchkeys-") as temp:
+        out = os.path.join(temp, "kb.png")
+        ok = TK.render_preview(out, "aqua")
+    print(json.dumps({"selftest": "pass" if ok else "fail",
                       "panel": [TK.PANEL_W, TK.PANEL_H], "keys": 64}))
     return 0 if ok else 1
 

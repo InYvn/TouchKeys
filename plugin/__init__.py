@@ -43,21 +43,15 @@ class Controller:
     """键盘面板 + 焦点跟随，生命周期交给宿主。"""
 
     def __init__(self, on_hide=None, log=None):
-        self._log = log or (lambda _m: None)
         self._on_hide = on_hide
         self.kb = ScreenKeyboard.alloc().initWithCallback_(self._hidden_)
         self.fw = FocusWatcher()
         self.auto = False
-        self.kb.logger = self._key_
 
     @objc.python_method
     def _hidden_(self, _flag=True):
         if self._on_hide is not None:
             self._on_hide()
-
-    @objc.python_method
-    def _key_(self, key):
-        self._log("plugin key %r" % (key,))
 
     @property
     def is_visible(self):

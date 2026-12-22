@@ -628,8 +628,13 @@ class ScreenKeyboard(NSObject):
         return self.visible
 
     def fire_(self, key):
-        if getattr(self, "logger", None):
-            self.logger(key)
+        # Never expose a key to diagnostics, including through a plugin callback.
+        allowed = getattr(self, "can_type", None)
+        if key != HIDE and allowed is not None and not allowed():
+            self.hide("权限已关闭")
+            if self.callback:
+                self.callback(True)
+            return
         if key in (LAYER, LAYER_SYM, LAYER_ABC):
             self.layer = {LAYER: "num", LAYER_SYM: "sym", LAYER_ABC: "abc"}[key]
             self.view.items = geometry(self.layer)

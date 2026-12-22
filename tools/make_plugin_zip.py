@@ -12,6 +12,7 @@
 插件包**不包含**菜单栏入口、App bundle、图标；宿主自己决定怎么调。
 """
 
+from pathlib import Path
 import argparse
 import hashlib
 import json
@@ -57,8 +58,8 @@ def build(version, min_host="2.0.0", out_dir=OUT_DIR):
                 info = zipfile.ZipInfo(rel, date_time=(2026, 1, 1, 0, 0, 0))
                 info.compress_type = zipfile.ZIP_DEFLATED
                 info.external_attr = 0o644 << 16
-                z.writestr(info, open(os.path.join(tmp, rel), "rb").read())
-        h = hashlib.sha256(open(dest, "rb").read()).hexdigest()
+                z.writestr(info, (Path(tmp)/rel).read_bytes())
+        h = hashlib.sha256(Path(dest).read_bytes()).hexdigest()
         return dest, h, os.path.getsize(dest)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -66,7 +67,7 @@ def build(version, min_host="2.0.0", out_dir=OUT_DIR):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--version", default="0.1.0")
+    ap.add_argument("--version", default=json.loads((Path(ROOT)/"plugin"/"plugin.json").read_text())["version"])
     ap.add_argument("--min-host", default="2.0.0")
     a = ap.parse_args()
     dest, h, size = build(a.version, a.min_host)
